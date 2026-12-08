@@ -185,7 +185,28 @@ try{
  assert.equal((await put(data,other)).status(),200);
  const p2=await other.newPage();watch(p2);await p2.goto(base+'/transactions');await p2.locator('#transaction-results tbody tr').first().waitFor();
  assert.equal(await p2.locator('#transaction-results tbody tr').count(),200);await p2.locator('[data-action="more"]').click();assert.equal(await p2.locator('#transaction-results tbody tr').count(),400);await p2.locator('[data-action="more"]').click();assert.equal(await p2.locator('#transaction-results tbody tr').count(),450);
- await p2.locator('[data-select-all]').check();assert.match(await p2.locator('.bulk-bar').innerText(),/450 selected/);await other.close();
+ await p2.locator('[data-select-all]').check();assert.match(await p2.locator('.bulk-bar').innerText(),/450 selected/);
+ // 8e. Find and fix: a row counted twice by two overlapping imports (different narration, same running balance), and a
+ // card purchase made before the cut-off but printed on the next statement. Each is fixed from the books check.
+ {const acc=(id,name,type)=>({id,name,bank:'',type,last4:'',currency:'INR',archived:false}),st=(id,accountId,account,name,from,to,opening,closing,created)=>({id,accountId,account,name,count:1,created,from,to,opening,closing});
+  const tx=(id,accountId,account,statementId,date,amount,description,balance)=>({id,accountId,account,statementId,date,amount,description,category:'Uncategorized',type:amount>0?'Income':'Expense',review:false,...(balance===undefined?{}:{balance})});
+  data=await state(other);data.state={schemaVersion:2,initialized:true,rules:[],accounts:[acc('b','Fix bank','Savings'),acc('c','Fix card','Credit card')],
+   statements:[st('oct','b','Fix bank','oct.pdf','2026-10-01','2026-10-31',100000,50000,'2026-11-01T00:00:00Z'),st('nov','b','Fix bank','nov.xls','2026-10-15','2026-11-15',100000,30000,'2026-11-16T00:00:00Z'),
+    st('card1','c','Fix card','card-1.pdf','2026-05-13','2026-06-12',0,-60000,'2026-06-20T00:00:00Z'),st('card2','c','Fix card','card-2.pdf','2026-06-13','2026-07-12',-60000,-112400,'2026-07-20T00:00:00Z')],
+   transactions:[tx('r1','b','Fix bank','oct','2026-10-20',-50000,'UPI-RENT',50000),tx('r2','b','Fix bank','nov','2026-10-20',-50000,'UPI/RENT/LANDLORD',50000),tx('r3','b','Fix bank','nov','2026-11-03',-20000,'UPI/GROCER',30000),
+    tx('p1','c','Fix card','card1','2026-05-20',-60000,'AMAZON PAY'),tx('late','c','Fix card','card2','2026-06-11',-52400,'BOOKMYSHOW')]};
+  assert.equal((await put(data,other)).status(),200);
+  const fix=await other.newPage();watch(fix);await fix.goto(base+'/statements');const dup=fix.locator('.books-issues li',{hasText:'oct.pdf'});await dup.waitFor();
+  assert.equal(await fix.locator('.books-issues li').count(),4,'both bank statements and both card statements are off');
+  await dup.locator('[data-fix-statement]').click();const found=fix.locator('#modal .fix-item').first();await found.waitFor();assert.match(await found.innerText(),/Counted twice/);
+  await found.locator('.fix-row',{has:fix.locator('.pill',{hasText:'Extra'})}).locator('[data-fix-delete]').click();
+  await fix.locator('#modal .notice.success').waitFor();await fix.locator('#modal [data-action="close"]').first().click();await fix.locator('#modal').waitFor({state:'hidden'});
+  await fix.locator('.books-issues li',{hasText:'card-1.pdf'}).locator('[data-fix-statement]').click();
+  assert.match(await fix.locator('#modal .fix-item').first().innerText(),/statement cut-off/);await fix.locator('#modal [data-fix-redate]').click();
+  await fix.locator('#modal .notice.success').waitFor();await fix.locator('#modal [data-action="close"]').first().click();await fix.locator('#modal').waitFor({state:'hidden'});
+  assert.equal(await fix.locator('.books-issues li').count(),0,'every statement reconciles');
+  const fixed=(await state(other)).state;assert.deepEqual(fixed.transactions.map(t=>t.id).sort(),['late','p1','r1','r3']);assert.equal(fixed.transactions.find(t=>t.id==='late').date,'2026-06-13');}
+ await other.close();
 
  // 9. Two-step verification: enable with an authenticator code, then sign in through the UI with a code.
  await page.setViewportSize({width:1440,height:1000});await page.goto(base+'/security');await page.getByLabel('Current password').fill(users[0].password);await page.getByRole('button',{name:'Set up two-step verification'}).click();
