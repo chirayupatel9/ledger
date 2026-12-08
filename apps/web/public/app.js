@@ -328,7 +328,7 @@ enableCharts(drill);
 const inviteUI=createInviteViews({api,isOwner:()=>!!viewer?.owner,esc,icon,toast});
 const importReporter=createImportReporter({api});
 const investmentUI=createInvestmentViews({getState:()=>state,money,esc,icon,api,save,render,modal,bindModal,toast});
-const taxUI=createTaxViews({getState:()=>state,money,esc,icon,save,render,toast,api});
+const taxUI=createTaxViews({getState:()=>state,money,esc,icon,save,render,toast,api,download});
 const insightUI=createInsightViews({getState:()=>state,rows,accountFilter:()=>accountFilter,period:()=>period,money,esc,icon,investments:()=>investmentUI.summary()});
 const pwaUI=createPwaViews({icon});
 const captureUI=createCaptureViews({getState:()=>state,save,render,toast,modal,bindModal,esc,icon,money,api,upload});

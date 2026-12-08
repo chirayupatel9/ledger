@@ -6,6 +6,7 @@ import {effectiveRates,invoiceDraft,invoiceSummary,invoiceAmount,addDays,payment
 import {toInr,feeInr,fxCheck,yearRemittances,linkedCredit,unmatchedCredits,remittanceSummary} from './remittances.js';
 import {businessHeads,paymentMethods,headLabel,allowable,suggestBusiness,businessSuggestions,businessExpenses,methodOf} from './business.js';
 import {assetBlocks,depreciationSchedule,daysInUse,businessCost,assetPayments} from './depreciation.js';
+import {caFiles,csvText} from './ca-export.js';
 import {fmtDate,istDate} from './format.js';
 import {btn,field,input,select,options} from './ui.js';
 // The Tax page: your assumptions for the year (hours, rate, a raise, the exchange rate, expenses and receipts so far),
@@ -13,7 +14,7 @@ import {btn,field,input,select,options} from './ui.js';
 // tab, the advance-tax dates and the audit and presumptive warnings. Results follow your typing; Save keeps them.
 // The Income tab keeps your hourly rate over time and the invoices you send; the Receipts tab, the transfers that
 // brought the money to India.
-export function createTaxViews({getState,money,esc,icon,save=null,render=()=>{},toast=()=>{},api=null}){
+export function createTaxViews({getState,money,esc,icon,save=null,render=()=>{},toast=()=>{},api=null,download=null}){
  let draft=null,tab=null,busy=false;
  const saved=()=>getState().taxProfile||{};
  const profile=()=>draft||saved();
@@ -185,6 +186,12 @@ export function createTaxViews({getState,money,esc,icon,save=null,render=()=>{},
    ${list.length?`<div class="table-wrap"><table><thead><tr><th>Month</th><th>Number</th><th class="amount tax-sec">Hours</th><th class="amount tax-sec">Rate</th><th class="amount">Amount</th><th>Status</th><th class="tax-sec">Due</th><th></th></tr></thead><tbody>${rows}</tbody></table></div><div class="tax-inv-list">${items}</div>`:'<p class="insight">No invoices yet for this year.</p>'}
    ${invoiceForm?invoiceFormHtml():''}</div>`;
  }
+ // Files for your CA, built from everything on this page.
+ function exportsCard(year){
+  const files=caFiles(getState(),{year,today:today()}),rows=f=>Math.max(0,f.rows.filter(r=>r.length>1).length-1);
+  return `<div class="card tax-exports" id="tax-exports"><div class="table-toolbar"><div><h2>For your CA</h2><p class="sub">${esc(rulesFor(year).yearLabel)} as CSV files: amounts in rupees (dollars where marked), two decimals, one file each. Estimates, not tax advice.</p></div>${btn(`${icon('download',13)} Download all`,{variant:'primary',id:'tax-export-all'})}</div>
+   ${files.map(f=>line(`${esc(f.label)} <small class="sub">${esc(f.name)} · ${rows(f)} row${rows(f)===1?'':'s'}</small>`,btn(`${icon('download',12)} CSV`,{data:{'tax-export':f.id},attrs:{'aria-label':`Download ${f.label} as CSV`}}))).join('')}</div>`;
+ }
  function incomeView(year){return `${invoicesCard(year)}${ratesCard(year)}`;}
 
  // Receipts: each transfer from abroad, what it counts as, and the bank credits still to match.
@@ -307,7 +314,7 @@ export function createTaxViews({getState,money,esc,icon,save=null,render=()=>{},
  function page(){
   const p=profile(),year=profileYear(p,today());
   return `<div class="tax-page"><div class="review-strip tax-disclaimer">${icon('alert',18)}<div><b>Estimates, not tax advice.</b><p>These figures follow ${esc(year?rulesFor(year).act:'the Income-tax Act')} as entered in Ledger. A CA has not confirmed them yet, so check with your CA before you pay or file. <span class="pill review">Unverified rules</span></p></div></div>
-   ${year===null?'':pageTabs()}${year!==null&&view==='income'?incomeView(year):year!==null&&view==='receipts'?receiptsView(year):year!==null&&view==='expenses'?expensesView(year):year!==null&&view==='assets'?assetsView(year):`${year===null?'':assumptions(p,year)}<div id="tax-results">${results()}</div>${year===null?'':paymentsCard(year)}<div id="tax-months-wrap">${year===null?'':monthsBlock()}</div>`}</div>`;
+   ${year===null?'':pageTabs()}${year!==null&&view==='income'?incomeView(year):year!==null&&view==='receipts'?receiptsView(year):year!==null&&view==='expenses'?expensesView(year):year!==null&&view==='assets'?assetsView(year):`${year===null?'':assumptions(p,year)}<div id="tax-results">${results()}</div>${year===null?'':paymentsCard(year)}<div id="tax-months-wrap">${year===null?'':monthsBlock()}</div>${year===null?'':exportsCard(year)}`}</div>`;
  }
  // Typing refreshes the results without redrawing the form, so the field keeps focus.
  function refresh(){const r=$('#tax-results');if(!r)return;const focus=document.activeElement?.dataset?.tax,at=document.activeElement?.selectionStart;r.innerHTML=results();bindResults();const m=$('#tax-months-wrap');if(m)m.innerHTML=monthsBlock();
@@ -522,9 +529,15 @@ export function createTaxViews({getState,money,esc,icon,save=null,render=()=>{},
    const asset={id,name,block:assetBlocks.some(b=>b.id===v.block)?v.block:'computers',costPaise:cost,putToUseOn:v.putToUseOn,businessPct:pct,...(v.transactionId?{transactionId:v.transactionId}:{}),...(v.disposedOn?{disposedOn:v.disposedOn,...(sale!==undefined?{salePaise:sale}:{})}:{})};
    store(s=>{s.assets=[...(s.assets||[]).filter(a=>a.id!==id),asset];},assetForm.id?'Asset updated':'Asset added',`${name}: ${money(businessCost(asset))} in ${blockLabel[asset.block]}`);};
  }
+ function bindExports(){
+  const year=profileYear(profile(),today()),get=()=>caFiles(getState(),{year,today:today()}),send=f=>download?.(csvText(f.rows),f.name,'text/csv;charset=utf-8');
+  document.querySelectorAll('[data-tax-export]').forEach(el=>el.onclick=()=>{const f=get().find(x=>x.id===el.dataset.taxExport);if(f){send(f);toast(`${f.name} downloaded`);}});
+  // One file after another: browsers allow several downloads from one click.
+  $('#tax-export-all')?.addEventListener('click',()=>{const files=get();files.forEach((f,i)=>setTimeout(()=>send(f),i*250));toast(`${files.length} files for your CA downloaded`);});
+ }
  function bind(){
   bindView();if(view==='assets'){bindAssets();return;}if(view==='expenses'){bindExpenses();return;}if(view==='income'){bindIncome();return;}if(view==='receipts'){bindReceipts();return;}
-  bindPayments();
+  bindPayments();bindExports();
   const f=$('#tax-form');if(!f)return;bindInputs(f);f.onsubmit=submit;
   const discard=$('#tax-discard');if(discard)discard.onclick=e=>{e.preventDefault();draft=null;tab=null;render();};
   bindResults();
