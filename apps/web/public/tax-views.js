@@ -25,10 +25,10 @@ export function createTaxViews({getState,money,esc,icon,save=null,render=()=>{},
  // Assumptions: data-tax names the field (scenario.hoursPerMonth…), data-scale converts the typed number.
  function assumptions(p,year){
   const s=p.scenario||{},r=s.raise||{},first=`${year}-04`,last=`${year+1}-03`;
-  const num=(label,path,value,scale,hint,extra={})=>field(`${label}${hint?` <small class="sub">${hint}</small>`:''}`,input({type:'text',inputmode:'decimal',autocomplete:'off','data-tax':path,'data-scale':scale,value:show(value,scale,4),...extra}));
+  const num=(label,path,value,scale,hint,extra={})=>field(`<span>${label}${hint?` <small class="sub">${hint}</small>`:''}</span>`,input({type:'text',inputmode:'decimal',autocomplete:'off','data-tax':path,'data-scale':scale,value:show(value,scale,4),...extra}));
   return `<form class="card tax-assumptions" id="tax-form" novalidate><div class="card-head"><div><h2>Your assumptions</h2><p class="sub">${esc(rulesFor(year).yearLabel)} · 1 April ${year} to 31 March ${year+1}</p></div></div><div class="settings-body">
    <div class="form-grid">${num('Hours a month','scenario.hoursPerMonth',s.hoursPerMonth,100,'',{placeholder:'200'})}${num('Hourly rate ($)','scenario.centsPerHour',s.centsPerHour,100,'',{placeholder:'45'})}
-   ${num('New rate from a date ($)','scenario.raise.centsPerHour',r.centsPerHour,100,'optional',{placeholder:'55'})}${field('Raise starts <small class="sub">not retroactive</small>',input({type:'date','data-tax':'scenario.raise.from',value:plain(r.from),min:`${year}-04-01`,max:`${year+1}-03-31`}))}
+   ${num('New rate from a date ($)','scenario.raise.centsPerHour',r.centsPerHour,100,'optional',{placeholder:'55'})}${field('<span>Raise starts <small class="sub">not retroactive</small></span>',input({type:'date','data-tax':'scenario.raise.from',value:plain(r.from),min:`${year}-04-01`,max:`${year+1}-03-31`}))}
    ${num('Rupees per dollar','scenario.rateE4',s.rateE4,10000,'',{placeholder:'95'})}${field('Project from',input({type:'month','data-tax':'scenario.fromMonth',value:startMonth(s,year,today()),min:first,max:last}))}
    ${num('Received so far this year (₹)','scenario.receiptsYtdPaise',s.receiptsYtdPaise,100,'before that month')}${num('Expenses for the year (₹)','scenario.expensesPaise',s.expensesPaise,100,'allowable',{placeholder:'400000'})}
    ${num('Depreciation (₹)','scenario.depreciationPaise',s.depreciationPaise,100,'equipment, furniture')}${field('Profit method',select({'data-tax':'method'},options([{value:'actual',label:'Actual profit (books of account)'},{value:'presumptive',label:'Presumptive (50% of receipts)'}],p.method||'actual')))}</div>
@@ -38,11 +38,11 @@ export function createTaxViews({getState,money,esc,icon,save=null,render=()=>{},
 
  function warnings(e){
   const list=[];
-  if(e.fallback)list.push(`<b>Presumptive taxation is not available.</b> ${esc(e.fallback)} The estimate uses actual profit.`);
+  if(e.fallback)list.push(`<b>Presumptive taxation is not available.</b><p>${esc(e.fallback)} The estimate uses actual profit.</p>`);
   for(const t of e.thresholds.filter(t=>t.level!=='ok')){
    const s=t.section,where=`section ${s.old} of the 1961 Act, ${s.new} of the 2025 Act (unconfirmed)`;
-   list.push(t.id==='audit'?`<b>Tax audit: receipts ${t.level==='crossed'?'are above':'are projected to pass'} ${lakh(t.limit/100)}.</b> Professional receipts above this need audited books (${where}).`
-    :`<b>Presumptive limit: receipts ${t.level==='crossed'?'are above':'are projected to pass'} ${lakh(t.limit/100)}.</b> Above it the 50% presumptive scheme is not available, so keep books and declare actual profit (${where}).`);
+   list.push(t.id==='audit'?`<b>Tax audit: receipts ${t.level==='crossed'?'are above':'are projected to pass'} ${lakh(t.limit/100)}.</b><p>Professional receipts above this need audited books (${where}).</p>`
+    :`<b>Presumptive limit: receipts ${t.level==='crossed'?'are above':'are projected to pass'} ${lakh(t.limit/100)}.</b><p>Above it the 50% presumptive scheme is not available, so keep books and declare actual profit (${where}).</p>`);
   }
   return list.map(w=>`<div class="review-strip tax-warning">${icon('alert',18)}<div>${w}</div></div>`).join('');
  }
@@ -71,7 +71,7 @@ export function createTaxViews({getState,money,esc,icon,save=null,render=()=>{},
  }
  function deductionInputs(p,year){
   const caps=rulesFor(year).regimes.old.deductions,d=p.oldRegime||{};
-  return `<div class="tax-deductions"><p class="sub">Old-regime deductions you expect to claim this year. The new regime allows none of these.</p><div class="form-grid">${Object.entries(caps).map(([k,c])=>field(`${esc(c.label)}${c.limit?` <small class="sub">up to ${lakh(c.limit)}</small>`:''}`,input({type:'text',inputmode:'decimal',autocomplete:'off','data-tax':'oldRegime.'+k,'data-scale':100,value:show(d[k],100)}))).join('')}</div></div>`;
+  return `<div class="tax-deductions"><p class="sub">Old-regime deductions you expect to claim this year. The new regime allows none of these.</p><div class="form-grid">${Object.entries(caps).map(([k,c])=>field(`<span>${esc(c.label)}${c.limit?` <small class="sub">up to ${lakh(c.limit)}</small>`:''}</span>`,input({type:'text',inputmode:'decimal',autocomplete:'off','data-tax':'oldRegime.'+k,'data-scale':100,value:show(d[k],100)}))).join('')}</div></div>`;
  }
  function regimeCard(e,p){
   const current=tab||e.regime,label={new:'New regime',old:'Old regime'};
@@ -100,7 +100,7 @@ export function createTaxViews({getState,money,esc,icon,save=null,render=()=>{},
 
  function page(){
   const p=profile(),year=profileYear(p,today());
-  return `<div class="tax-page"><div class="review-strip tax-disclaimer">${icon('alert',18)}<div><b>Estimates, not tax advice.</b> These figures follow ${esc(year?rulesFor(year).act:'the Income-tax Act')} as entered in Ledger. A CA has not confirmed them yet, so check with your CA before you pay or file. <span class="pill review">Unverified rules</span></div></div>
+  return `<div class="tax-page"><div class="review-strip tax-disclaimer">${icon('alert',18)}<div><b>Estimates, not tax advice.</b><p>These figures follow ${esc(year?rulesFor(year).act:'the Income-tax Act')} as entered in Ledger. A CA has not confirmed them yet, so check with your CA before you pay or file. <span class="pill review">Unverified rules</span></p></div></div>
    ${year===null?'':assumptions(p,year)}<div id="tax-results">${results()}</div></div>`;
  }
  // Typing refreshes the results without redrawing the form, so the field keeps focus.
