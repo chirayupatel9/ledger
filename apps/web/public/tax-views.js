@@ -3,21 +3,24 @@ import {transactionLabel} from './transaction-labels.js';
 import {rulesFor} from './tax-rules.js';
 import {rateOn} from './income-tax.js';
 import {effectiveRates,invoiceDraft,invoiceSummary,invoiceAmount,addDays,paymentTermDays} from './contracting.js';
+import {toInr,feeInr,fxCheck,yearRemittances,linkedCredit,unmatchedCredits,remittanceSummary} from './remittances.js';
 import {fmtDate,istDate} from './format.js';
 import {btn,field,input,select,options} from './ui.js';
 // The Tax page: your assumptions for the year (hours, rate, a raise, the exchange rate, expenses and receipts so far),
 // saved in the ledger as taxProfile, and the estimate tax-profile.js makes from them: tax under each regime in its own
 // tab, the advance-tax dates and the audit and presumptive warnings. Results follow your typing; Save keeps them.
-// The Income tab keeps your hourly rate over time and the invoices you send.
-export function createTaxViews({getState,money,esc,icon,save=null,render=()=>{},toast=()=>{}}){
+// The Income tab keeps your hourly rate over time and the invoices you send; the Receipts tab, the transfers that
+// brought the money to India.
+export function createTaxViews({getState,money,esc,icon,save=null,render=()=>{},toast=()=>{},api=null}){
  let draft=null,tab=null,busy=false;
  const saved=()=>getState().taxProfile||{};
  const profile=()=>draft||saved();
  // "Not this" on a suggested payment is saved at once, so it never makes the assumptions dirty.
- const assumed=p=>JSON.stringify({...p,notPayments:undefined});
+ const assumed=p=>JSON.stringify({...p,notPayments:undefined,notRemittances:undefined});
  const dirty=()=>!!draft&&assumed(draft)!==assumed(saved());
  let editing=null; // the id of the tax payment being edited
  let view='estimate',invoiceForm=null; // the page tab, and the invoice being added or edited ({id?, values})
+ let remitForm=null,fileStatus=null; // the transfer being added or edited ({id?, values}), and whether stored files are encrypted
  const today=()=>istDate();
  const $=s=>document.querySelector(s);
  const plain=v=>v===undefined||v===null?'':String(v);
@@ -166,16 +169,69 @@ export function createTaxViews({getState,money,esc,icon,save=null,render=()=>{},
   const items=list.map(v=>`<div class="tax-inv-item"><div class="tax-inv-top"><span><b>${monthName(v.period)}</b> <small class="sub">${esc(v.number)}</small></span><b>${usd(v.amountCents)}</b></div><div class="tax-inv-meta">${invoiceStatus(v)}<small class="sub">${hoursLabel(v.hours)} h at ${rateLabel(v.centsPerHour)} · due ${fmtDate(v.dueOn)}</small></div>${actions(v)}</div>`).join('');
   return `<div class="metrics">${metric('Billed this year',usd(sum.billed),'arrow',`${sum.count} invoice${sum.count===1?'':'s'}${sum.drafts?` · ${sum.drafts} draft${sum.drafts===1?'':'s'}`:''}`)}${metric('Received',usd(sum.received),'wallet',sum.fees?`${usd(sum.fees)} less than billed, in bank fees`:'On paid invoices')}
     ${metric('Outstanding',usd(sum.outstanding),'calendar','Sent, not yet paid')}${metric('Overdue',String(sum.overdue.length),'alert',sum.overdue.length?sum.overdue.map(v=>esc(v.number)).join(', '):`Payable within ${paymentTermDays} days`,sum.overdue.length>0)}</div>
-   <div class="card tax-invoices" id="tax-invoices"><div class="table-toolbar"><div><h2>Invoices</h2><p class="sub">${esc(rulesFor(year).yearLabel)}. In USD; they count as receipts once the money reaches India (a later update).</p></div>${invoiceForm?'':btn(`${icon('plus',13)} New invoice`,{variant:'primary',id:'tax-inv-new'})}</div>
+   <div class="card tax-invoices" id="tax-invoices"><div class="table-toolbar"><div><h2>Invoices</h2><p class="sub">${esc(rulesFor(year).yearLabel)}. In USD; they count as receipts once the money reaches India (see Receipts).</p></div>${invoiceForm?'':btn(`${icon('plus',13)} New invoice`,{variant:'primary',id:'tax-inv-new'})}</div>
    ${list.length?`<div class="table-wrap"><table><thead><tr><th>Month</th><th>Number</th><th class="amount tax-sec">Hours</th><th class="amount tax-sec">Rate</th><th class="amount">Amount</th><th>Status</th><th class="tax-sec">Due</th><th></th></tr></thead><tbody>${rows}</tbody></table></div><div class="tax-inv-list">${items}</div>`:'<p class="insight">No invoices yet for this year.</p>'}
    ${invoiceForm?invoiceFormHtml():''}</div>`;
  }
  function incomeView(year){return `${invoicesCard(year)}${ratesCard(year)}`;}
- function pageTabs(){return `<div class="tax-tabs tax-page-tabs" role="tablist" aria-label="Tax page">${[['estimate','Estimate'],['income','Income']].map(([k,label])=>`<button type="button" role="tab" id="tax-view-${k}" aria-selected="${view===k}" tabindex="${view===k?0:-1}" data-tax-view="${k}">${label}</button>`).join('')}</div>`;}
+
+ // Receipts: each transfer from abroad, what it counts as, and the bank credits still to match.
+ const kindLabel={client:'Client payment',own:'Your own money'};
+ const rateShow=e4=>'₹'+(e4/10000).toLocaleString('en-IN',{maximumFractionDigits:4});
+ const feeShow=r=>r.feeAmount?(r.feeCurrency==='USD'?usd(r.feeAmount):money(r.feeAmount)):'—';
+ function remitMetrics(year){
+  const st=getState(),s=remittanceSummary(st,{year});
+  return `<div class="metrics">${metric('Received from clients',money(s.receipts,true),'arrow',s.usd?`${usd(s.usd)} at your transfer rates`:'No client transfers yet')}${metric('Transfer fees',money(s.fees,true),'wallet','A business cost, kept apart from receipts')}
+   ${metric('Your own money moved',money(s.own,true),'leaf',`Not income · ${s.ownCount} transfer${s.ownCount===1?'':'s'}`)}${metric('Held abroad',usd(s.heldAbroad),'calendar',s.heldInvoices.length?`Paid, not yet in India: ${s.heldInvoices.map(v=>esc(v.number)).join(', ')}`:'Every paid invoice has reached India',s.heldAbroad>0)}</div>`;
+ }
+ function unmatchedCard(year){
+  const st=getState(),list=unmatchedCredits(st,{year}),label=t=>esc(transactionLabel(t,st.titleRules||[]).title);if(!list.length)return '';
+  return `<div class="card tax-unmatched" id="tax-unmatched"><div class="card-head"><div><h2>Credits to match</h2><p class="sub">Money in your bank that looks like it came from abroad, with no transfer recorded for it. Say what each one is.</p></div></div>
+   ${list.map(t=>`<div class="report-line tax-found"><span>${fmtDate(t.date)} · ${label(t)} <small class="sub">${esc(t.account)}${t.type==='Income'?` · ${esc(t.category)}`:''}</small></span><span class="tax-line-actions"><b>${money(t.amount)}</b>${btn('Client payment',{variant:'primary',data:{'remit-match':t.id,'remit-kind':'client'}})}${btn('My own money',{data:{'remit-match':t.id,'remit-kind':'own'}})}${btn('Not this',{data:{'remit-skip':t.id}})}</span></div>`).join('')}</div>`;
+ }
+ function fircCell(r){return r.fircFileId?`<a href="/api/files/${encodeURIComponent(r.fircFileId)}" download>${icon('download',12)} ${r.fircRef?esc(r.fircRef):'FIRC'}</a>`:r.fircRef?esc(r.fircRef):'<span class="sub">—</span>';}
+ function remitCheck(r){const c=fxCheck(r);return c.ok?'':`<span class="tax-short" title="Expected about ${money(c.expected)} from the rate and fee">${icon('alert',12)} Check the rate</span>`;}
+ function remitFormHtml(year){
+  const v=remitForm.values,st=getState(),client=v.kind!=='own',paid=(st.invoices||[]).filter(i=>i.status==='paid'||(v.invoiceIds||[]).includes(i.id));
+  const taken=new Set((st.remittances||[]).filter(r=>r.id!==remitForm.id).map(r=>r.transactionId).filter(Boolean));
+  const credits=(st.transactions||[]).filter(t=>t.amount>0&&t.type!=='Refund'&&t.date>=`${year}-04-01`&&t.date<=`${year+1}-03-31`&&!taken.has(t.id)&&(t.id===v.transactionId||unmatchedCredits(st,{year}).some(u=>u.id===t.id)));
+  const label=t=>`${fmtDate(t.date)} · ${transactionLabel(t,st.titleRules||[]).title} · ${money(t.amount)}`;
+  const keyed=fileStatus?.keyConfigured;
+  return `<form class="settings-body tax-pay-form" id="tax-remit-form" novalidate><h3>${remitForm.id?'Edit transfer':'Record a transfer'}</h3><div class="form-grid">
+   ${field('What it is',select({name:'kind'},options([{value:'client',label:'Client payment (business receipts)'},{value:'own',label:'Your own money (not income)'}],v.kind||'client')))}
+   ${field('<span>Sent on <small class="sub">optional</small></span>',input({type:'date',name:'sentOn',value:v.sentOn||''}))}${field('Credited in India on',input({type:'date',name:'creditedOn',required:true,value:v.creditedOn||'',min:`${year}-04-01`,max:`${year+1}-03-31`}))}
+   ${field('Dollars sent ($)',input({type:'text',name:'usd',inputmode:'decimal',autocomplete:'off',required:true,value:show(v.usdCents,100)}))}${field('Rupees per dollar',input({type:'text',name:'rate',inputmode:'decimal',autocomplete:'off',required:true,value:show(v.rateE4,10000,4)}))}
+   ${field('<span>Fee <small class="sub">optional</small></span>',input({type:'text',name:'fee',inputmode:'decimal',autocomplete:'off',value:v.feeAmount?show(v.feeAmount,100):''}))}${field('Fee in',select({name:'feeCurrency'},options([{value:'USD',label:'Dollars'},{value:'INR',label:'Rupees'}],v.feeCurrency||'USD')))}
+   ${field('Rupees credited (₹)',input({type:'text',name:'inr',inputmode:'decimal',autocomplete:'off',required:true,value:show(v.inrPaise,100)}))}
+   ${field('Bank credit',select({name:'transactionId'},options([{value:'',label:'Not linked'},...credits.map(t=>({value:t.id,label:label(t)}))],v.transactionId||'')))}
+   ${field('<span>FIRC reference <small class="sub">optional, never your PAN</small></span>',input({type:'text',name:'fircRef',autocomplete:'off',maxlength:60,value:v.fircRef||''}))}
+   ${keyed?field(`<span>FIRC copy <small class="sub">PDF or photo, stored encrypted${v.fircFileId?' · one is attached':''}</small></span>`,`<input class="input" type="file" name="firc" accept=".pdf,.jpg,.jpeg,.png,.webp">`):''}</div>
+   ${keyed?'':`<p class="sub tax-firc-note">${icon('shield',12)} FIRC copies can be attached once stored files are encrypted on your server. Until then, keep the reference only.</p>`}
+   <fieldset class="tax-remit-invoices"${client?'':' hidden'}><legend>Invoices this payment covers</legend>${paid.length?paid.map(i=>`<label class="check"><input type="checkbox" name="invoiceIds" value="${esc(i.id)}"${(v.invoiceIds||[]).includes(i.id)?' checked':''}> ${esc(i.number)} <small class="sub">${monthName(i.period)} · ${usd(i.paidCents??i.amountCents)}</small></label>`).join(''):'<p class="sub">No invoices are marked paid yet.</p>'}</fieldset>
+   <p class="tax-inv-amount" id="tax-remit-check" role="status">${remitCheckLine(v)}</p>
+   <div class="tax-actions">${btn(remitForm.id?'Save transfer':'Record transfer',{variant:'primary',type:'submit',id:'tax-remit-save'})}${btn('Cancel',{type:'button',id:'tax-remit-cancel'})}</div></form>`;
+ }
+ function remitCheckLine(v){
+  if(!v.usdCents||!v.rateE4)return 'Enter the dollars and the rate to check the credit.';
+  const gross=toInr(v.usdCents,v.rateE4);if(!v.inrPaise)return `Gross ${money(gross)} at this rate.`;
+  const c=fxCheck({...v,feeAmount:v.feeAmount||0});return `Gross ${money(gross)}${v.feeAmount?` less the fee`:''}: about <b>${money(c.expected)}</b> expected. ${c.ok?`${icon('check',12)} The credit matches.`:`${icon('alert',12)} The credit is ${money(Math.abs(c.diff))} ${c.diff>0?'more':'less'}; check the rate and fee.`}`;
+ }
+ function remitCard(year){
+  const st=getState(),list=yearRemittances(st.remittances,year).reverse(),s=remittanceSummary(st,{year});
+  const actions=r=>`<span class="tax-line-actions">${btn('Edit',{data:{'remit-edit':r.id}})}${btn(icon('trash',13),{data:{'remit-remove':r.id},attrs:{'aria-label':`Remove the transfer credited on ${fmtDate(r.creditedOn)}`}})}</span>`;
+  const kind=r=>r.kind==='client'?`<span class="pill ok">${kindLabel.client}</span>`:`<span class="pill">${kindLabel.own}</span>`;
+  const rows=list.map(r=>`<tr><td>${fmtDate(r.creditedOn)}</td><td>${kind(r)}</td><td class="amount">${usd(r.usdCents)}</td><td class="amount tax-sec">${rateShow(r.rateE4)}</td><td class="amount tax-sec">${feeShow(r)}</td><td class="amount">${money(r.inrPaise)}${remitCheck(r)?`<br>${remitCheck(r)}`:''}</td><td class="tax-sec">${fircCell(r)}</td><td>${actions(r)}</td></tr>`).join('');
+  const items=list.map(r=>`<div class="tax-inv-item"><div class="tax-inv-top"><span><b>${fmtDate(r.creditedOn)}</b> <small class="sub">${usd(r.usdCents)} at ${rateShow(r.rateE4)}</small></span><b>${money(r.inrPaise)}</b></div><div class="tax-inv-meta">${kind(r)}${remitCheck(r)}<small class="sub">Fee ${feeShow(r)} · FIRC ${fircCell(r)}</small></div>${actions(r)}</div>`).join('');
+  return `<div class="card tax-invoices tax-remits" id="tax-remits"><div class="table-toolbar"><div><h2>Transfers from abroad</h2><p class="sub">Wise, Remitly or your bank. Client payments count as receipts, gross at the transfer’s rate; your own money does not.${s.noFirc?` ${s.noFirc} client transfer${s.noFirc===1?' has':'s have'} no FIRC yet.`:''}</p></div>${remitForm?'':btn(`${icon('plus',13)} Record a transfer`,{variant:'primary',id:'tax-remit-new'})}</div>
+   ${list.length?`<div class="table-wrap"><table><thead><tr><th>Credited</th><th>What it is</th><th class="amount">Dollars</th><th class="amount tax-sec">Rate</th><th class="amount tax-sec">Fee</th><th class="amount">Rupees credited</th><th class="tax-sec">FIRC</th><th></th></tr></thead><tbody>${rows}</tbody></table></div><div class="tax-inv-list">${items}</div>`:'<p class="insight">No transfers recorded for this year.</p>'}
+   ${remitForm?remitFormHtml(year):''}</div>`;
+ }
+ function receiptsView(year){return `${remitMetrics(year)}${unmatchedCard(year)}${remitCard(year)}`;}
+ function pageTabs(){return `<div class="tax-tabs tax-page-tabs" role="tablist" aria-label="Tax page">${[['estimate','Estimate'],['income','Income'],['receipts','Receipts']].map(([k,label])=>`<button type="button" role="tab" id="tax-view-${k}" aria-selected="${view===k}" tabindex="${view===k?0:-1}" data-tax-view="${k}">${label}</button>`).join('')}</div>`;}
  function page(){
   const p=profile(),year=profileYear(p,today());
   return `<div class="tax-page"><div class="review-strip tax-disclaimer">${icon('alert',18)}<div><b>Estimates, not tax advice.</b><p>These figures follow ${esc(year?rulesFor(year).act:'the Income-tax Act')} as entered in Ledger. A CA has not confirmed them yet, so check with your CA before you pay or file. <span class="pill review">Unverified rules</span></p></div></div>
-   ${year===null?'':pageTabs()}${year!==null&&view==='income'?incomeView(year):`${year===null?'':assumptions(p,year)}<div id="tax-results">${results()}</div>${year===null?'':paymentsCard(year)}<div id="tax-months-wrap">${year===null?'':monthsBlock()}</div>`}</div>`;
+   ${year===null?'':pageTabs()}${year!==null&&view==='income'?incomeView(year):year!==null&&view==='receipts'?receiptsView(year):`${year===null?'':assumptions(p,year)}<div id="tax-results">${results()}</div>${year===null?'':paymentsCard(year)}<div id="tax-months-wrap">${year===null?'':monthsBlock()}</div>`}</div>`;
  }
  // Typing refreshes the results without redrawing the form, so the field keeps focus.
  function refresh(){const r=$('#tax-results');if(!r)return;const focus=document.activeElement?.dataset?.tax,at=document.activeElement?.selectionStart;r.innerHTML=results();bindResults();const m=$('#tax-months-wrap');if(m)m.innerHTML=monthsBlock();
@@ -205,14 +261,14 @@ export function createTaxViews({getState,money,esc,icon,save=null,render=()=>{},
  async function submit(e){
   e?.preventDefault();if(!dirty()||busy||!save)return;busy=true;
   const s=getState(),before=s.taxProfile,year=profileYear(profile(),today());
-  const skipped=before?.notPayments;s.taxProfile={...structuredClone(draft),...(year?{year}:{}),notPayments:undefined,...(skipped?.length?{notPayments:skipped}:{})};
+  const skipped=before?.notPayments,notRemit=before?.notRemittances;s.taxProfile={...structuredClone(draft),...(year?{year}:{}),notPayments:undefined,notRemittances:undefined,...(skipped?.length?{notPayments:skipped}:{}),...(notRemit?.length?{notRemittances:notRemit}:{})};
   try{if(await save('Tax assumptions updated')){draft=null;render();toast('Tax assumptions saved');}else if(getState().taxProfile===s.taxProfile){if(before===undefined)delete getState().taxProfile;else getState().taxProfile=before;}}
   finally{busy=false;refresh();}
  }
  // Payments are saved as soon as you record, edit or remove one. A failed save puts the ledger back (see save()).
  async function store(change,action,message,onSaved){
   if(busy||!save)return;busy=true;
-  try{change(getState());if(await save(action)){editing=null;invoiceForm=null;onSaved?.();toast(message);}render();}finally{busy=false;}
+  try{change(getState());if(await save(action)){editing=null;invoiceForm=null;remitForm=null;onSaved?.();toast(message);}render();}finally{busy=false;}
  }
  function bindPayments(){
   const card=$('#tax-payments');if(!card)return;const year=profileYear(profile(),today());
@@ -236,7 +292,10 @@ export function createTaxViews({getState,money,esc,icon,save=null,render=()=>{},
   };
  }
  function bindView(){
-  document.querySelectorAll('[data-tax-view]').forEach(el=>el.onclick=()=>{if(view===el.dataset.taxView)return;view=el.dataset.taxView;invoiceForm=null;render();$(`#tax-view-${view}`)?.focus();});
+  document.querySelectorAll('[data-tax-view]').forEach(el=>el.onclick=async()=>{if(view===el.dataset.taxView)return;
+   // Whether a FIRC copy can be stored depends on the server's file encryption; ask once, before the tab is drawn.
+   if(el.dataset.taxView==='receipts'&&fileStatus===null&&api)fileStatus=await api('/api/files/status').catch(()=>({keyConfigured:false}));
+   view=el.dataset.taxView;invoiceForm=null;remitForm=null;render();$(`#tax-view-${view}`)?.focus();});
   const tabs=[...document.querySelectorAll('.tax-page-tabs [data-tax-view]')];
   tabs.forEach((el,i)=>el.onkeydown=e=>{if(!['ArrowLeft','ArrowRight','Home','End'].includes(e.key))return;e.preventDefault();tabs[e.key==='Home'?0:e.key==='End'?tabs.length-1:(i+(e.key==='ArrowRight'?1:-1)+tabs.length)%tabs.length].click();});
  }
@@ -296,13 +355,55 @@ export function createTaxViews({getState,money,esc,icon,save=null,render=()=>{},
    store(s=>{s.invoices=[...(s.invoices||[]).filter(x=>x.id!==id),invoice];},invoiceForm.id?'Invoice updated':'Invoice added',invoiceForm.id?`Invoice ${number} saved`:`Invoice ${number} added`);
   };
  }
+ function bindReceipts(){
+  const year=profileYear(profile(),today()),st=()=>getState(),find=id=>(st().remittances||[]).find(r=>r.id===id);
+  const open=values=>{remitForm=values;render();$('#tax-remit-form [name="kind"]')?.focus();};
+  $('#tax-remit-new')?.addEventListener('click',()=>open({values:{kind:'client',creditedOn:today()<`${year+1}-03-31`?today():`${year+1}-03-31`,rateE4:st().taxProfile?.scenario?.rateE4}}));
+  document.querySelectorAll('[data-remit-match]').forEach(el=>el.onclick=()=>{const t=st().transactions.find(x=>x.id===el.dataset.remitMatch);if(t)open({values:{kind:el.dataset.remitKind,creditedOn:t.date,inrPaise:t.amount,transactionId:t.id,rateE4:st().taxProfile?.scenario?.rateE4}});});
+  document.querySelectorAll('[data-remit-skip]').forEach(el=>el.onclick=()=>store(s=>{const p=s.taxProfile||{};s.taxProfile={...p,notRemittances:[...(p.notRemittances||[]),el.dataset.remitSkip]};},'Not a transfer from abroad','No longer listed as a credit to match'));
+  document.querySelectorAll('[data-remit-edit]').forEach(el=>el.onclick=()=>{const r=find(el.dataset.remitEdit);if(r)open({id:r.id,values:structuredClone(r)});});
+  document.querySelectorAll('[data-remit-remove]').forEach(el=>el.onclick=()=>store(s=>{s.remittances=(s.remittances||[]).filter(r=>r.id!==el.dataset.remitRemove);},'Transfer from abroad removed','Transfer removed. Undo with Ctrl+Z.'));
+  const form=$('#tax-remit-form');if(!form)return;
+  const f=name=>form.querySelector(`[name="${name}"]`);
+  // Read the form as stored integers, for the live rate check and for saving.
+  const values=()=>{const v=Object.fromEntries(new FormData(form));return {kind:v.kind==='own'?'own':'client',sentOn:v.sentOn||undefined,creditedOn:v.creditedOn,usdCents:parse(v.usd,100),rateE4:parse(v.rate,10000),feeAmount:parse(v.fee||'',100)??undefined,feeCurrency:v.feeCurrency==='INR'?'INR':'USD',inrPaise:parse(v.inr,100),transactionId:v.transactionId||undefined,fircRef:String(v.fircRef||'').trim()||undefined,invoiceIds:new FormData(form).getAll('invoiceIds')};};
+  const check=()=>{const v=values();$('#tax-remit-check').innerHTML=remitCheckLine({...v,usdCents:v.usdCents||0,rateE4:v.rateE4||0,inrPaise:v.inrPaise||0});};
+  form.addEventListener('input',check);form.addEventListener('change',check);
+  f('kind').addEventListener('change',()=>{form.querySelector('.tax-remit-invoices').hidden=f('kind').value==='own';});
+  // Choosing a bank credit fills in the rupees credited and its date, unless you typed them.
+  f('transactionId').addEventListener('change',()=>{const t=st().transactions.find(x=>x.id===f('transactionId').value);if(!t)return;if(!f('inr').value)f('inr').value=show(t.amount,100);if(!f('creditedOn').value)f('creditedOn').value=t.date;check();});
+  $('#tax-remit-cancel').onclick=()=>{remitForm=null;render();};
+  form.onsubmit=async e=>{
+   e.preventDefault();if(busy)return;form.querySelectorAll('[aria-invalid]').forEach(el=>el.removeAttribute('aria-invalid'));const v=values(),id=remitForm.id||crypto.randomUUID(),old=remitForm.id&&find(remitForm.id);
+   if(!isDay(v.creditedOn)||v.creditedOn<`${year}-04-01`||v.creditedOn>`${year+1}-03-31`)return refuse(form,'creditedOn',`Enter the date it reached your bank, between 1 April ${year} and 31 March ${year+1}.`);
+   if(v.sentOn&&(!isDay(v.sentOn)||v.sentOn>v.creditedOn))return refuse(form,'sentOn','The date sent can’t be after the date credited.');
+   if(!v.usdCents||v.usdCents>1e12)return refuse(form,'usd','Enter the dollars sent, above zero.');
+   if(!v.rateE4||v.rateE4>1e7)return refuse(form,'rate','Enter the rupees you got per dollar, for example 95.12.');
+   if(v.feeAmount===null||(v.feeCurrency==='USD'&&(v.feeAmount||0)>=v.usdCents))return refuse(form,'fee','Enter the fee as a number, less than the dollars sent, or leave it empty.');
+   if(!v.inrPaise)return refuse(form,'inr','Enter the rupees credited to your bank, above zero.');
+   if(v.fircRef&&(!/^[A-Za-z0-9/-]{1,60}$/.test(v.fircRef)||/[A-Z]{5}[0-9]{4}[A-Z]/i.test(v.fircRef)))return refuse(form,'fircRef','Use up to 60 letters, digits, dashes or slashes for the FIRC reference, and never your PAN.');
+   const upload=f('firc')?.files?.[0];let fircFileId=old?.fircFileId;
+   if(upload){
+    if(!/\.(pdf|jpe?g|png|webp)$/i.test(upload.name))return refuse(form,'firc','Attach the FIRC as a PDF or a photo (JPG, PNG or WebP).');
+    busy=true;try{const fileId=crypto.randomUUID(),body=new FormData();body.append('file',upload,upload.name);body.append('id',fileId);await api('/api/files',{method:'POST',body});fircFileId=fileId;}
+    catch(err){toast(err.message||'The FIRC copy could not be stored.');return;}finally{busy=false;}
+   }
+   const remittance={id,kind:v.kind,...(v.sentOn?{sentOn:v.sentOn}:{}),creditedOn:v.creditedOn,usdCents:v.usdCents,...(v.feeAmount?{feeAmount:v.feeAmount,feeCurrency:v.feeCurrency}:{}),rateE4:v.rateE4,inrPaise:v.inrPaise,
+    ...(v.kind==='client'&&v.invoiceIds.length?{invoiceIds:v.invoiceIds}:{}),...(v.fircRef?{fircRef:v.fircRef}:{}),...(fircFileId?{fircFileId}:{}),...(v.transactionId?{transactionId:v.transactionId}:{})};
+   const linked=v.transactionId&&st().transactions.find(t=>t.id===v.transactionId);
+   store(s=>{s.remittances=[...(s.remittances||[]).filter(r=>r.id!==id),remittance];
+    // The bank credit now says what it is: business income, or a transfer of your own money.
+    if(linked)s.transactions=s.transactions.map(t=>t.id===linked.id?linkedCredit(t,v.kind):t);},
+    old?'Transfer from abroad updated':'Transfer from abroad recorded',`${old?'Saved':'Recorded'}: ${usd(v.usdCents)} → ${money(v.inrPaise)}${linked?`, and the bank credit is now ${v.kind==='client'?'business income':'a transfer'}`:''}`);
+  };
+ }
  function bind(){
-  bindView();if(view==='income'){bindIncome();return;}
+  bindView();if(view==='income'){bindIncome();return;}if(view==='receipts'){bindReceipts();return;}
   bindPayments();
   const f=$('#tax-form');if(!f)return;bindInputs(f);f.onsubmit=submit;
   const discard=$('#tax-discard');if(discard)discard.onclick=e=>{e.preventDefault();draft=null;tab=null;render();};
   bindResults();
  }
- function leave(){if(busy)return false;if(dirty()&&!confirm('Discard your unsaved tax assumptions?'))return false;draft=null;tab=null;editing=null;invoiceForm=null;return true;}
+ function leave(){if(busy)return false;if(dirty()&&!confirm('Discard your unsaved tax assumptions?'))return false;draft=null;tab=null;editing=null;invoiceForm=null;remitForm=null;return true;}
  return {page,bind,leave,dirty};
 }

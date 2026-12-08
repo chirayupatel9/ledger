@@ -5,7 +5,7 @@ import {normalizeTransfers} from './transfers.js';
 import {defaultPreferences,dashboardCards,reportCards} from './preferences.js';
 import {validTags} from './tags.js';
 import {taxYears} from './tax-rules.js';
-export type LedgerState={schemaVersion:number;accounts:any[];transactions:any[];statements:any[];rules:any[];initialized:boolean;preferences:any;titleRules:any[];customCategories:any[];categoryOverrides:Record<string,any>;recurringDismissed:{key:string;payee:string;at:string}[];tagRules:{id:string;mode:string;keyword:string;tag:string}[];budgets:{category:string;amount:number}[];fundMatches:{scheme:string;code:number|null}[];receipts:any[];taxProfile?:any;taxPayments?:any[];rates?:any[];invoices?:any[]};
+export type LedgerState={schemaVersion:number;accounts:any[];transactions:any[];statements:any[];rules:any[];initialized:boolean;preferences:any;titleRules:any[];customCategories:any[];categoryOverrides:Record<string,any>;recurringDismissed:{key:string;payee:string;at:string}[];tagRules:{id:string;mode:string;keyword:string;tag:string}[];budgets:{category:string;amount:number}[];fundMatches:{scheme:string;code:number|null}[];receipts:any[];taxProfile?:any;taxPayments?:any[];rates?:any[];invoices?:any[];remittances?:any[]};
 export class InputError extends Error{status=400}
 const fail=(m:string):never=>{throw new InputError(m)};
 const string=(v:unknown,max:number)=>typeof v==='string'&&v.length<=max;
@@ -36,6 +36,8 @@ function cleanTaxProfile(p:any){
  }
  // Bank debits you said are not tax payments, so they are no longer suggested.
  if(p.notPayments!==undefined){if(!Array.isArray(p.notPayments)||p.notPayments.length>500||!p.notPayments.every(id)||new Set(p.notPayments).size!==p.notPayments.length)fail(bad);if(p.notPayments.length)out.notPayments=[...p.notPayments];}
+ // Bank credits you said are not money from abroad, so they are no longer listed as unmatched.
+ if(p.notRemittances!==undefined){if(!Array.isArray(p.notRemittances)||p.notRemittances.length>500||!p.notRemittances.every(id)||new Set(p.notRemittances).size!==p.notRemittances.length)fail(bad);if(p.notRemittances.length)out.notRemittances=[...p.notRemittances];}
  if(p.oldRegime!==undefined){if(!plain(p.oldRegime))fail(bad);out.oldRegime=pick(p.oldRegime,{c80:v=>whole(v,1e14),ccd1b80:v=>whole(v,1e14),d80:v=>whole(v,1e14),other:v=>whole(v,1e14)});}
  return out;
 }
@@ -166,8 +168,25 @@ export function validateLedger(input:any):LedgerState{
   return {id:v.id,number:v.number,period:v.period,issuedOn:v.issuedOn,dueOn:v.dueOn,hours:v.hours,centsPerHour:v.centsPerHour,amountCents:Math.round(v.hours*v.centsPerHour/100),status:v.status,
    ...(v.status==='paid'?{paidOn:v.paidOn,...(v.paidCents!==undefined?{paidCents:v.paidCents}:{})}:{}),...(v.services?.trim()?{services:v.services.trim()}:{})};
  }).sort((a:any,b:any)=>a.period<b.period?-1:a.period>b.period?1:a.number<b.number?-1:1);
+ // Transfers from abroad (Wise, Remitly…): a client payment or your own savings. The FIRC reference is letters, digits,
+ // dashes and slashes, never a PAN; a FIRC copy is a stored file (ledger.ts checks it is yours). Links to invoices that
+ // no longer exist, and a link to a bank credit that is gone, outgoing or already linked, are dropped like transfer links.
+ if(input.remittances!==undefined&&(!Array.isArray(input.remittances)||input.remittances.length>1000))fail('Up to 1,000 transfers from abroad are supported.');
+ const remitIds=new Set<string>(),credited=new Set<string>(),invoiceSet=new Set<string>(invoices.map((v:any)=>v.id));
+ const remittances=(input.remittances||[]).map((r:any)=>{
+  if(!r||!id(r.id)||remitIds.has(r.id)||!['client','own'].includes(r.kind)||!r.creditedOn||!day(r.creditedOn)||!day(r.sentOn)||(r.sentOn&&r.sentOn>r.creditedOn)
+   ||!Number.isSafeInteger(r.usdCents)||r.usdCents<=0||r.usdCents>1e12||!Number.isSafeInteger(r.rateE4)||r.rateE4<=0||r.rateE4>1e7||!Number.isSafeInteger(r.inrPaise)||r.inrPaise<=0||r.inrPaise>1e14
+   ||(r.feeAmount!==undefined&&(!Number.isSafeInteger(r.feeAmount)||r.feeAmount<0||r.feeAmount>1e12))||(r.feeCurrency!==undefined&&!['USD','INR'].includes(r.feeCurrency))||(r.feeCurrency==='USD'&&(r.feeAmount||0)>=r.usdCents))
+   fail('Invalid transfer from abroad. Enter the dates, the dollars sent, the rate and the rupees credited.');
+  if(r.fircRef!==undefined&&(typeof r.fircRef!=='string'||!/^[A-Za-z0-9/-]{1,60}$/.test(r.fircRef)||!noPan(r.fircRef)))fail('Invalid FIRC reference. Use up to 60 letters, digits, dashes or slashes, and never a PAN.');
+  if((r.fircFileId!==undefined&&!id(r.fircFileId))||(r.transactionId!==undefined&&!id(r.transactionId))||(r.invoiceIds!==undefined&&(!Array.isArray(r.invoiceIds)||r.invoiceIds.length>24||!r.invoiceIds.every(id))))fail('Invalid transfer link.');
+  const link=r.transactionId&&txnById.get(r.transactionId)?.amount>0&&!credited.has(r.transactionId)?r.transactionId:undefined,covers=r.kind==='client'?[...new Set<string>(r.invoiceIds||[])].filter(v=>invoiceSet.has(v)):[];
+  remitIds.add(r.id);if(link)credited.add(link);
+  return {id:r.id,kind:r.kind,...(r.sentOn?{sentOn:r.sentOn}:{}),creditedOn:r.creditedOn,usdCents:r.usdCents,...(r.feeAmount?{feeAmount:r.feeAmount,feeCurrency:r.feeCurrency==='INR'?'INR':'USD'}:{}),rateE4:r.rateE4,inrPaise:r.inrPaise,
+   ...(covers.length?{invoiceIds:covers}:{}),...(r.fircRef?{fircRef:r.fircRef}:{}),...(r.fircFileId?{fircFileId:r.fircFileId}:{}),...(link?{transactionId:link}:{})};
+ }).sort((a:any,b:any)=>a.creditedOn<b.creditedOn?-1:a.creditedOn>b.creditedOn?1:0);
  // Recurring payments you marked as not recurring, by their series key.
  if(input.recurringDismissed!==undefined&&(!Array.isArray(input.recurringDismissed)||input.recurringDismissed.length>500))fail('Up to 500 payments can be marked as not recurring.');
  const keys=new Set<string>(),recurringDismissed=(input.recurringDismissed||[]).map((d:any)=>{if(!d||!string(d.key,400)||!d.key||keys.has(d.key)||!string(d.payee,160)||!string(d.at,40)||!Number.isFinite(Date.parse(d.at)))fail('Invalid recurring payment mark.');keys.add(d.key);return {key:d.key,payee:d.payee,at:d.at};});
- return {schemaVersion:2,accounts,transactions,statements,rules,initialized:!!input.initialized,preferences,titleRules,customCategories,categoryOverrides,fundMatches,receipts,recurringDismissed,tagRules,budgets,...(taxProfile?{taxProfile}:{}),...(taxPayments.length?{taxPayments}:{}),...(rates.length?{rates}:{}),...(invoices.length?{invoices}:{})};
+ return {schemaVersion:2,accounts,transactions,statements,rules,initialized:!!input.initialized,preferences,titleRules,customCategories,categoryOverrides,fundMatches,receipts,recurringDismissed,tagRules,budgets,...(taxProfile?{taxProfile}:{}),...(taxPayments.length?{taxPayments}:{}),...(rates.length?{rates}:{}),...(invoices.length?{invoices}:{}),...(remittances.length?{remittances}:{})};
 }
