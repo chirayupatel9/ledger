@@ -5,7 +5,7 @@ import {normalizeTransfers} from './transfers.js';
 import {defaultPreferences,dashboardCards,reportCards} from './preferences.js';
 import {validTags} from './tags.js';
 import {taxYears} from './tax-rules.js';
-export type LedgerState={schemaVersion:number;accounts:any[];transactions:any[];statements:any[];rules:any[];initialized:boolean;preferences:any;titleRules:any[];customCategories:any[];categoryOverrides:Record<string,any>;recurringDismissed:{key:string;payee:string;at:string}[];tagRules:{id:string;mode:string;keyword:string;tag:string}[];budgets:{category:string;amount:number}[];fundMatches:{scheme:string;code:number|null}[];receipts:any[];taxProfile?:any};
+export type LedgerState={schemaVersion:number;accounts:any[];transactions:any[];statements:any[];rules:any[];initialized:boolean;preferences:any;titleRules:any[];customCategories:any[];categoryOverrides:Record<string,any>;recurringDismissed:{key:string;payee:string;at:string}[];tagRules:{id:string;mode:string;keyword:string;tag:string}[];budgets:{category:string;amount:number}[];fundMatches:{scheme:string;code:number|null}[];receipts:any[];taxProfile?:any;taxPayments?:any[]};
 export class InputError extends Error{status=400}
 const fail=(m:string):never=>{throw new InputError(m)};
 const string=(v:unknown,max:number)=>typeof v==='string'&&v.length<=max;
@@ -34,6 +34,8 @@ function cleanTaxProfile(p:any){
   if(s.raise!==undefined){if(!plain(s.raise)||!whole(s.raise.centsPerHour,1e7)||!s.raise.centsPerHour||!day(s.raise.from)||!s.raise.from||s.raise.from<`${y}-04-01`||s.raise.from>`${y+1}-03-31`)fail('Invalid raise. Enter the new rate and a date inside the tax year.');scenario.raise={centsPerHour:s.raise.centsPerHour,from:s.raise.from};}
   out.scenario=scenario;
  }
+ // Bank debits you said are not tax payments, so they are no longer suggested.
+ if(p.notPayments!==undefined){if(!Array.isArray(p.notPayments)||p.notPayments.length>500||!p.notPayments.every(id)||new Set(p.notPayments).size!==p.notPayments.length)fail(bad);if(p.notPayments.length)out.notPayments=[...p.notPayments];}
  if(p.oldRegime!==undefined){if(!plain(p.oldRegime))fail(bad);out.oldRegime=pick(p.oldRegime,{c80:v=>whole(v,1e14),ccd1b80:v=>whole(v,1e14),d80:v=>whole(v,1e14),other:v=>whole(v,1e14)});}
  return out;
 }
@@ -128,8 +130,21 @@ export function validateLedger(input:any):LedgerState{
  // Tax page assumptions (one optional object). Amounts are integer paise or cents, hours are × 100, rateE4 is rupees per
  // dollar × 10,000; months and the raise date stay inside the tax year. Unknown fields are dropped.
  const taxProfile=cleanTaxProfile(input.taxProfile);
+ // Income tax you paid (advance or self-assessment), optionally linked to the bank debit it came from. A challan
+ // reference is letters, digits and dashes, and never a PAN.
+ if(input.taxPayments!==undefined&&(!Array.isArray(input.taxPayments)||input.taxPayments.length>200))fail('Up to 200 tax payments are supported.');
+ const paymentIds=new Set<string>(),linked=new Set<string>(),txnById=new Map<string,any>(transactions.map((t:any)=>[t.id,t]));
+ const taxPayments=(input.taxPayments||[]).map((p:any)=>{
+  if(!p||!id(p.id)||paymentIds.has(p.id)||!string(p.paidOn,10)||!p.paidOn||!day(p.paidOn)||!Number.isSafeInteger(p.amountPaise)||p.amountPaise<=0||p.amountPaise>1e14||!['advance','self-assessment'].includes(p.kind))fail('Invalid tax payment. Enter the date, an amount above zero and whether it was advance or self-assessment tax.');
+  if(p.challanRef!==undefined&&(typeof p.challanRef!=='string'||!/^[A-Za-z0-9-]{1,40}$/.test(p.challanRef)||/[A-Z]{5}[0-9]{4}[A-Z]/i.test(p.challanRef)))fail('Invalid challan reference. Use up to 40 letters, digits or dashes, and never a PAN.');
+  if(p.transactionId!==undefined&&!id(p.transactionId))fail('Invalid tax payment link.');
+  // Like transfer links: a link to a deleted or incoming transaction, or a second link to the same debit, is dropped.
+  const link=p.transactionId&&txnById.get(p.transactionId)?.amount<0&&!linked.has(p.transactionId)?p.transactionId:undefined;
+  paymentIds.add(p.id);if(link)linked.add(link);
+  return {id:p.id,paidOn:p.paidOn,amountPaise:p.amountPaise,kind:p.kind,...(p.challanRef?{challanRef:p.challanRef}:{}),...(link?{transactionId:link}:{})};
+ });
  // Recurring payments you marked as not recurring, by their series key.
  if(input.recurringDismissed!==undefined&&(!Array.isArray(input.recurringDismissed)||input.recurringDismissed.length>500))fail('Up to 500 payments can be marked as not recurring.');
  const keys=new Set<string>(),recurringDismissed=(input.recurringDismissed||[]).map((d:any)=>{if(!d||!string(d.key,400)||!d.key||keys.has(d.key)||!string(d.payee,160)||!string(d.at,40)||!Number.isFinite(Date.parse(d.at)))fail('Invalid recurring payment mark.');keys.add(d.key);return {key:d.key,payee:d.payee,at:d.at};});
- return {schemaVersion:2,accounts,transactions,statements,rules,initialized:!!input.initialized,preferences,titleRules,customCategories,categoryOverrides,fundMatches,receipts,recurringDismissed,tagRules,budgets,...(taxProfile?{taxProfile}:{})};
+ return {schemaVersion:2,accounts,transactions,statements,rules,initialized:!!input.initialized,preferences,titleRules,customCategories,categoryOverrides,fundMatches,receipts,recurringDismissed,tagRules,budgets,...(taxProfile?{taxProfile}:{}),...(taxPayments.length?{taxPayments}:{})};
 }
