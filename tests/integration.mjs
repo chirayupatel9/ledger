@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {upgradeAccounts} from '../packages/domain/accounts.js';
 import {setTimeout as sleep} from 'node:timers/promises';
 import {randomUUID} from 'node:crypto';
+import {spawnSync} from 'node:child_process';
 const base=process.env.TEST_ORIGIN||'http://localhost:5800', inbox=process.env.TEST_INBOX||'http://localhost:5801';
 if(!['localhost','127.0.0.1'].includes(new URL(base).hostname))throw Error('Integration tests create local test accounts; use a local instance.');
 const password='Local test password '+randomUUID(),nextPassword='Reset password '+randomUUID(),run=randomUUID();
@@ -30,6 +31,24 @@ const fileId=randomUUID(),statementId=randomUUID();const form=new FormData();for
 assert.equal((await a.c.request('/api/files',{method:'POST',body:form})).status,201);
 assert.equal((await b.c.request('/api/files/'+fileId)).status,404);
 const original=await a.c.request('/api/files/'+fileId);assert.equal(original.status,200);assert.match(original.data,/Swiggy/);
+// Stored files are encrypted at rest: CI's .env (deploy/setup.mjs) has a LEDGER_FILE_KEY. The row holds ciphertext
+// (key id, 28 bytes longer, no plaintext), the download is the original, and only the counts are exposed.
+const sql=q=>{const r=spawnSync('sudo',['-n','docker','compose','exec','-T','db','psql','-U','ledger','-d','ledger','-Atc',q],{encoding:'utf8'});if(r.status!==0)throw Error(r.stderr);return r.stdout.trim();};
+const csvBytes=Buffer.byteLength('Date,Description,Debit,Credit\n01/10/2026,Swiggy,500,\n');
+assert.equal(sql(`SELECT key_id||'|'||size||'|'||octet_length(data)||'|'||position('Swiggy'::bytea in data) FROM files WHERE id='${fileId}'`),`k1|${csvBytes}|${csvBytes+28}|0`);
+assert.deepEqual((await a.c.request('/api/files/status')).data,{total:1,encrypted:1,keyConfigured:true,cipher:'AES-256-GCM'});
+// A file stored before encryption is encrypted by the operator command, which is safe to run twice.
+const owner=sql(`SELECT id FROM "user" WHERE email='${a.email}'`),plainId='plain-'+run;
+sql(`INSERT INTO files(owner,id,name,mime,size,data) VALUES('${owner}','${plainId}','old.csv','text/csv',5,'hello'::bytea)`);
+assert.deepEqual((await a.c.request('/api/files/status')).data,{total:2,encrypted:1,keyConfigured:true,cipher:'AES-256-GCM'});
+assert.equal((await a.c.request('/api/files/'+plainId)).data,'hello','a file stored before encryption still downloads');
+const encrypt=()=>spawnSync('sudo',['-n','docker','compose','exec','-T','api','node','apps/api/dist/apps/api/src/encrypt-files.js'],{encoding:'utf8'});
+let out=encrypt();assert.equal(out.status,0,out.stderr);assert.match(out.stdout,/All stored files are encrypted\./);
+out=encrypt();assert.equal(out.status,0,out.stderr);assert.match(out.stdout,/^0 of \d+ stored files are not encrypted\.\nNothing to do\./);
+assert.equal(sql(`SELECT key_id||'|'||octet_length(data) FROM files WHERE id='${plainId}'`),'k1|33');
+assert.equal((await a.c.request('/api/files/'+plainId)).data,'hello');assert.equal((await b.c.request('/api/files/'+plainId)).status,404);
+assert.equal((await a.c.request('/api/files/status')).data.encrypted,2);
+sql(`DELETE FROM files WHERE id='${plainId}'`);
 const state=upgradeAccounts({initialized:true,rules:[],statements:[{id:statementId,fileId,name:'hdfc.csv',account:'HDFC',count:1,created:new Date().toISOString()}],transactions:[{id:randomUUID(),statementId,date:'2026-10-01',description:'Swiggy',amount:-50000,account:'HDFC',category:'Food & dining',type:'Expense',review:false}]});
 assert.equal((await a.c.request('/api/ledger',{method:'PUT',body:{revision:0,state},origin:'https://attacker.invalid'})).status,403);
 assert.equal((await b.c.request('/api/ledger',{method:'PUT',body:{revision:0,state}})).status,400,'Cross-account file references must fail');
