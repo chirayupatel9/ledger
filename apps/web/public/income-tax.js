@@ -39,13 +39,14 @@ export function computeTax({taxableIncome,regime='new',year=2026}){
 }
 
 // Profit from the profession. Actual method: receipts less allowable expenses and depreciation (a loss stays negative).
-// Presumptive method: a share of receipts, only while receipts and the cash share stay within the limits.
+// Presumptive method: a share of receipts, only while receipts stay within the limit: the higher one when cash receipts
+// are a small share of them, else the lower one.
 export function businessProfit({receipts,expenses=0,depreciation=0,method='actual',cashReceipts=0,year=2026}){
  const rules=rulesFor(year),p=rules.presumptive;
  if(method==='actual')return {method,eligible:true,profit:receipts-expenses-depreciation};
  if(method!=='presumptive')throw Error(`Unknown method “${method}”.`);
- if(receipts>p.receiptsLimit*P)return {method,eligible:false,profit:null,reason:`Receipts are above ₹${(p.receiptsLimit).toLocaleString('en-IN')}, the presumptive limit. Use actual profit.`};
- if(receipts&&cashReceipts*100>receipts*p.cashSharePercentMax)return {method,eligible:false,profit:null,reason:`Cash receipts are above ${p.cashSharePercentMax}% of receipts.`};
+ const cash=receipts>0&&cashReceipts*100>receipts*p.cashSharePercentMax,limit=cash?p.receiptsLimitWithCash:p.receiptsLimit;
+ if(receipts>limit*P)return {method,eligible:false,profit:null,reason:`Receipts are above ₹${limit.toLocaleString('en-IN')}, the presumptive limit${cash?` when cash is over ${p.cashSharePercentMax}% of receipts`:''}. Use actual profit.`};
  return {method,eligible:true,profit:pct(receipts,p.sharePercent)};
 }
 
@@ -83,7 +84,7 @@ const nextMonth=m=>{const y=+m.slice(0,4),n=+m.slice(5,7);return n===12?`${y+1}-
 // centsPerHour) × the exchange rate (rateE4 = rupees per dollar × 10,000), added to receipts so far, then taxed.
 export function project({year=2026,fromMonth,hoursPerMonth,rates=[],centsPerHour=null,rateE4,receiptsYtd=0,expenses=0,depreciation=0,method='actual',regime='new'}){
  const months=[],last=`${year+1}-03`;
- if(fromMonth<`${year}-04`||fromMonth>last)throw Error('Choose a month inside the tax year.');
+ if(typeof fromMonth!=='string'||!/^\d{4}-(0[1-9]|1[0-2])$/.test(fromMonth)||fromMonth<`${year}-04`||fromMonth>last)throw Error('Choose a month inside the tax year.');
  for(let m=fromMonth;m<=last;m=nextMonth(m)){
   const rate=rateOn(rates,m+'-01')??centsPerHour;if(rate===null)throw Error(`No hourly rate for ${m}.`);
   const usd=Math.round(hoursPerMonth*rate);months.push({month:m,centsPerHour:rate,usd,inr:Math.round(usd*rateE4/10000)});

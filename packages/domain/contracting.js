@@ -15,10 +15,10 @@ export function nextInvoiceNumber(invoices,year){
  const re=new RegExp(`^${year}-(\\d+)$`),used=(invoices||[]).map(i=>i.number.match(re)?.[1]).filter(Boolean).map(Number);
  return `${year}-${String((used.length?Math.max(...used):0)+1).padStart(3,'0')}`;
 }
-// A new invoice for a month: your usual hours, the rate in force on the 1st, issued at the month's end (or today, if
-// that is earlier) and due 30 days later.
+// A new invoice for a month: your usual hours, the rate in force on the 1st, issued at the month's end (or today, when
+// the month has started but not ended) and due 30 days later.
 export function invoiceDraft(state,{period,today}){
- const end=lastDay(period),issuedOn=end>today?today:end,centsPerHour=rateOn(effectiveRates(state),period+'-01')??0,hours=state?.taxProfile?.scenario?.hoursPerMonth??0;
+ const end=lastDay(period),issuedOn=end>today&&today>=period+'-01'?today:end,centsPerHour=rateOn(effectiveRates(state),period+'-01')??0,hours=state?.taxProfile?.scenario?.hoursPerMonth??0;
  return {number:nextInvoiceNumber(state?.invoices,taxYearOf(period+'-01')),period,hours,centsPerHour,amountCents:invoiceAmount(hours,centsPerHour),issuedOn,dueOn:addDays(issuedOn,paymentTermDays),status:'draft'};
 }
 // The tax year's invoices: billed (sent or paid), received, still outstanding, overdue (sent and past due) and drafts.
