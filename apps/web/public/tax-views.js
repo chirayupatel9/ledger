@@ -188,7 +188,8 @@ export function createTaxViews({getState,money,esc,icon,save=null,render=()=>{},
  }
  // Files for your CA, built from everything on this page.
  function exportsCard(year){
-  const files=caFiles(getState(),{year,today:today()}),rows=f=>Math.max(0,f.rows.filter(r=>r.length>1).length-1);
+  // Data rows only: not the first header, nor the header that follows a blank line before a second table.
+  const files=caFiles(getState(),{year,today:today()}),rows=f=>f.rows.filter((r,i)=>i>0&&r.length>1&&f.rows[i-1].length>0).length;
   return `<div class="card tax-exports" id="tax-exports"><div class="table-toolbar"><div><h2>For your CA</h2><p class="sub">${esc(rulesFor(year).yearLabel)} as CSV files: amounts in rupees (dollars where marked), two decimals, one file each. Estimates, not tax advice.</p></div>${btn(`${icon('download',13)} Download all`,{variant:'primary',id:'tax-export-all'})}</div>
    ${files.map(f=>line(`${esc(f.label)} <small class="sub">${esc(f.name)} · ${rows(f)} row${rows(f)===1?'':'s'}</small>`,btn(`${icon('download',12)} CSV`,{data:{'tax-export':f.id},attrs:{'aria-label':`Download ${f.label} as CSV`}}))).join('')}</div>`;
  }

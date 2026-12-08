@@ -34,7 +34,7 @@ export function depreciationRows(state,{year}){
   ...d.blocks.map(b=>[b.label,b.rate,amount(b.opening),amount(b.additions-b.halfAdditions),amount(b.halfAdditions),amount(b.sales),amount(b.depreciation),amount(b.closing),amount(b.gain)]),
   ['Total','','','','','',amount(d.total),amount(d.closing),amount(d.gain)],[],
   ['Asset','Block','Put to use on','Days in use this year','Cost INR','Business %','Business cost INR','Half rate','Sold on','Sale price INR'],
-  ...[...(state.assets||[])].sort((a,b)=>a.putToUseOn<b.putToUseOn?-1:1).map(a=>{const now=inYear(a.putToUseOn,year);return [a.name,blockName[a.block],a.putToUseOn,now?daysInUse(a.putToUseOn,year):'',amount(a.costPaise),a.businessPct,amount(businessCost(a)),now?yes(daysInUse(a.putToUseOn,year)<r.halfRateUnderDays):'In opening WDV',a.disposedOn||'',a.salePaise!==undefined?amount(a.salePaise):''];})];
+  ...[...(state.assets||[])].sort((a,b)=>a.putToUseOn<b.putToUseOn?-1:1).map(a=>{const now=inYear(a.putToUseOn,year);return [a.name,blockName[a.block],a.putToUseOn,now?daysInUse(a.putToUseOn,year):'',amount(a.costPaise),a.businessPct,amount(businessCost(a)),now?yes(daysInUse(a.putToUseOn,year)<r.halfRateUnderDays):a.putToUseOn<`${year}-04-01`?'In opening WDV':'Next year',a.disposedOn||'',a.salePaise!==undefined?amount(a.salePaise):''];})];
 }
 const estimateOf=(state,{year,today})=>taxEstimate({...(state.taxProfile||{}),year},{today,payments:state.taxPayments,rates:state.rates,actuals:yearActuals(state,{year})});
 export function advanceTaxRows(state,{year,today}){
