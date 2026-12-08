@@ -40,6 +40,13 @@ function cleanTaxProfile(p:any){
  if(p.notPayments!==undefined){if(!Array.isArray(p.notPayments)||p.notPayments.length>500||!p.notPayments.every(id)||new Set(p.notPayments).size!==p.notPayments.length)fail(bad);if(p.notPayments.length)out.notPayments=[...p.notPayments];}
  // Each block's written-down value at the start of the year, from last year's return.
  if(p.openingWdv!==undefined){if(!plain(p.openingWdv))fail(bad);const w=pick(p.openingWdv,Object.fromEntries(assetBlockIds.map((k:string)=>[k,(v:unknown)=>whole(v,1e14)])));if(Object.keys(w).length)out.openingWdv=w;}
+ // The letterhead for your invoice PDFs: your name and address, the client's, and your LUT acknowledgement number.
+ // Never a PAN, so never a GSTIN (which contains one): that is typed each time a PDF is made.
+ if(p.invoicing!==undefined){
+  const ok=(v:unknown,max:number)=>v===undefined||(string(v,max)&&!/[A-Z]{5}[0-9]{4}[A-Z]/i.test(v as string));
+  const i=p.invoicing;if(!plain(i)||!ok(i.fromName,120)||!ok(i.fromAddress,400)||!ok(i.clientName,120)||!ok(i.clientAddress,400)||!ok(i.lutArn,40))fail('Invalid invoice details. Use plain text, and never a PAN or GSTIN.');
+  const w:any={};for(const k of ['fromName','fromAddress','clientName','clientAddress','lutArn'])if(typeof i[k]==='string'&&i[k].trim())w[k]=i[k].trim();if(Object.keys(w).length)out.invoicing=w;
+ }
  // Payments you said are not business expenses, so they are no longer suggested.
  if(p.notBusiness!==undefined){if(!Array.isArray(p.notBusiness)||p.notBusiness.length>2000||!p.notBusiness.every(id)||new Set(p.notBusiness).size!==p.notBusiness.length)fail(bad);if(p.notBusiness.length)out.notBusiness=[...p.notBusiness];}
  // Bank credits you said are not money from abroad, so they are no longer listed as unmatched.
@@ -170,12 +177,12 @@ export function validateLedger(input:any):LedgerState{
  const invoices=(input.invoices||[]).map((v:any)=>{
   const bad='Invalid invoice. Check the number, month, hours, rate and dates.';
   if(!v||!id(v.id)||invoiceIds.has(v.id)||typeof v.number!=='string'||!/^[A-Za-z0-9/-]{1,30}$/.test(v.number)||typeof v.period!=='string'||!/^\d{4}-(0[1-9]|1[0-2])$/.test(v.period)||!v.issuedOn||!day(v.issuedOn)||!v.dueOn||!day(v.dueOn)||v.dueOn<v.issuedOn
-   ||!Number.isSafeInteger(v.hours)||v.hours<=0||v.hours>74400||!Number.isSafeInteger(v.centsPerHour)||v.centsPerHour<=0||v.centsPerHour>1e7||!['draft','sent','paid'].includes(v.status)||(v.services!==undefined&&(!string(v.services,2000)||!noPan(v.services))))fail(bad);
+   ||(v.pdfFileId!==undefined&&!id(v.pdfFileId))||!Number.isSafeInteger(v.hours)||v.hours<=0||v.hours>74400||!Number.isSafeInteger(v.centsPerHour)||v.centsPerHour<=0||v.centsPerHour>1e7||!['draft','sent','paid'].includes(v.status)||(v.services!==undefined&&(!string(v.services,2000)||!noPan(v.services))))fail(bad);
   if(numbers.has(v.number.toLowerCase()))fail(`Invoice number ${v.number} is used twice.`);
   if(v.status==='paid'&&(!v.paidOn||!day(v.paidOn)||v.paidOn<v.issuedOn||(v.paidCents!==undefined&&(!Number.isSafeInteger(v.paidCents)||v.paidCents<=0||v.paidCents>1e14))))fail('A paid invoice needs the date it was paid, on or after its issue date, and an amount above zero.');
   invoiceIds.add(v.id);numbers.add(v.number.toLowerCase());
   return {id:v.id,number:v.number,period:v.period,issuedOn:v.issuedOn,dueOn:v.dueOn,hours:v.hours,centsPerHour:v.centsPerHour,amountCents:Math.round(v.hours*v.centsPerHour/100),status:v.status,
-   ...(v.status==='paid'?{paidOn:v.paidOn,...(v.paidCents!==undefined?{paidCents:v.paidCents}:{})}:{}),...(v.services?.trim()?{services:v.services.trim()}:{})};
+   ...(v.status==='paid'?{paidOn:v.paidOn,...(v.paidCents!==undefined?{paidCents:v.paidCents}:{})}:{}),...(v.services?.trim()?{services:v.services.trim()}:{}),...(v.pdfFileId?{pdfFileId:v.pdfFileId}:{})};
  }).sort((a:any,b:any)=>a.period<b.period?-1:a.period>b.period?1:a.number<b.number?-1:1);
  // Transfers from abroad (Wise, Remitly…): a client payment or your own savings. The FIRC reference is letters, digits,
  // dashes and slashes, never a PAN; a FIRC copy is a stored file (ledger.ts checks it is yours). Links to invoices that

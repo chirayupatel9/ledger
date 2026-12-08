@@ -248,7 +248,25 @@ try{
  const csv=await (await import('node:fs/promises')).readFile(await file.path(),'utf8');
  assert.match(csv,/^\uFEFF"Credited on","Sent on","What it is","USD"/);assert.match(csv,/"2026-11-05","","Client payment",9000\.00,"95\.1234",856110\.60,7\.50,"USD",713\.43,855397\.17,"FIRC\/2026\/0419","Yes","2026-005"/);
 
- // 15. Phone: the page fits, the tabs work by touch, and the payments card and Income tab fit.
+ // 15. Invoice PDF: the letterhead is kept, a PAN-shaped GSTIN typo is refused, the GSTIN is printed but never saved,
+ // and a copy of the PDF as sent is kept with the invoice (encrypted) and downloads byte for byte.
+ await page.locator('#tax-view-income').click();const pf=page.locator('#tax-pdf-form');await page.getByRole('button',{name:'PDF of invoice 2026-005'}).click();await pf.waitFor();
+ await pf.locator('[name="fromName"]').fill('Tax QA');await pf.locator('[name="fromAddress"]').fill('12 MG Road\nBengaluru 560001');await pf.locator('[name="clientName"]').fill('Example Labs Inc.');
+ await pf.locator('[name="clientAddress"]').fill('500 Market Street\nSan Francisco, CA 94105');await pf.locator('[name="lutArn"]').fill('AD290426000123X');
+ await pf.locator('[name="gstin"]').fill('29ABCDE1234F1X5');await pf.locator('#tax-pdf-save').click();await toast.getByText(/A GSTIN is 15 characters/).waitFor();
+ await pf.locator('[name="gstin"]').fill('29abcde1234f1z5');assert.equal(await pf.locator('[name="keep"]').isChecked(),true,'a sent invoice keeps a copy when files are encrypted');
+ const [pdfFile]=await Promise.all([page.waitForEvent('download'),pf.locator('#tax-pdf-save').click()]);await toast.getByText('invoice-2026-005.pdf downloaded; a copy is kept with the invoice').waitFor();
+ const pdfBytes=await (await import('node:fs/promises')).readFile(await pdfFile.path());assert.equal(pdfFile.suggestedFilename(),'invoice-2026-005.pdf');
+ assert.equal(pdfBytes.subarray(0,8).toString(),'%PDF-1.4');assert.match(pdfBytes.toString('latin1'),/\(GSTIN 29ABCDE1234F1Z5\) Tj[\s\S]*\(Example Labs Inc\.\) Tj[\s\S]*\(LUT ARN: AD290426000123X\) Tj/);
+ state=(await get()).state;assert.deepEqual(state.taxProfile.invoicing,{fromName:'Tax QA',fromAddress:'12 MG Road\nBengaluru 560001',clientName:'Example Labs Inc.',clientAddress:'500 Market Street\nSan Francisco, CA 94105',lutArn:'AD290426000123X'});
+ assert.equal(JSON.stringify(state).includes('29ABCDE1234F1Z5'),false,'the GSTIN is never saved');
+ const kept=state.invoices.find(v=>v.number==='2026-005').pdfFileId;assert.ok(kept);
+ assert.deepEqual(Buffer.from(await (await context.request.get(base+'/api/files/'+kept)).body()),pdfBytes,'the stored copy is the PDF as sent');
+ await page.getByRole('link',{name:'Stored PDF of invoice 2026-005'}).waitFor();
+ await page.locator('#tax-invoices tbody tr',{hasText:'2026-005'}).getByRole('button',{name:'Edit',exact:true}).click();await page.locator('#tax-inv-save').click();await toast.getByText('Invoice 2026-005 saved').waitFor();
+ assert.equal((await get()).state.invoices.find(v=>v.number==='2026-005').pdfFileId,kept,'editing keeps the copy');
+
+ // 16. Phone: the page fits, the tabs work by touch, and the payments card and Income tab fit.
  const phone=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true,storageState:await context.storageState()}),p=await phone.newPage();
  p.on('pageerror',e=>problems.push('phone pageerror: '+e.message));
  await p.goto(base+'/tax');await p.locator('#tax-results .metrics').waitFor();await p.locator('#tax-tab-old').tap();await p.locator('#tax-tab-old[aria-selected="true"]').waitFor();await p.locator('#tax-payments').scrollIntoViewIfNeeded();
@@ -261,5 +279,5 @@ try{
  await p.locator('#tax-view-assets').tap();await p.locator('#tax-assets .tax-inv-item').first().waitFor();assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'Assets fits a phone');
  await p.goto(base+'/');await p.locator('.tax-overview').waitFor();assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'the Overview card fits a phone');
  assert.deepEqual(problems,[]);
- console.log('PASS: tax page (nav, empty prompt, handoff case ₹26,10,040, warnings, focus kept, $55 raise from January only, bad number refused, old-regime tab with capped 80C, keyboard tabs, save and reload, tax payments recorded from the bank, dismissed, added with a PAN refused, edited and removed, shortfalls and interest, rate history (assumptions’ rate brought over, same-date rate refused, a later rate changes only its months, removed), invoices (pre-filled rate and due date, used number refused, sent, paid after fees, edited, removed), transfers from abroad (a client payment with its FIRC copy, a PAN refused, own money as a transfer, the rate check, held abroad), business expenses (suggested from tags, changed, accepted, found by search, cash over ₹10,000 flagged, transfer fees, removed), assets (opening WDV, a bank purchase at half rate, a chair, never also an expense, kept by the assumptions and older tabs, removed), recorded figures in the estimate and the Overview card, a CSV for your CA, older-tab save keeps all tax data), phone layout, no CSP violations.');
+ console.log('PASS: tax page (nav, empty prompt, handoff case ₹26,10,040, warnings, focus kept, $55 raise from January only, bad number refused, old-regime tab with capped 80C, keyboard tabs, save and reload, tax payments recorded from the bank, dismissed, added with a PAN refused, edited and removed, shortfalls and interest, rate history (assumptions’ rate brought over, same-date rate refused, a later rate changes only its months, removed), invoices (pre-filled rate and due date, used number refused, sent, paid after fees, edited, removed), transfers from abroad (a client payment with its FIRC copy, a PAN refused, own money as a transfer, the rate check, held abroad), business expenses (suggested from tags, changed, accepted, found by search, cash over ₹10,000 flagged, transfer fees, removed), assets (opening WDV, a bank purchase at half rate, a chair, never also an expense, kept by the assumptions and older tabs, removed), recorded figures in the estimate and the Overview card, a CSV for your CA, an invoice PDF with a kept copy and the GSTIN never saved, older-tab save keeps all tax data), phone layout, no CSP violations.');
 }finally{await browser.close();if(created)await remove().catch(()=>{});}
