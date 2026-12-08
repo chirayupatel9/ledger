@@ -1,4 +1,5 @@
 // Bookkeeping checks on imported statements. All amounts are integer paise; dates are YYYY-MM-DD.
+import {isInvestment} from './accounts.js';
 const DAY=86400000;
 export const addDays=(date,days)=>new Date(Date.parse(date+'T00:00:00Z')+days*DAY).toISOString().slice(0,10);
 const daysBetween=(a,b)=>Math.round((Date.parse(b+'T00:00:00Z')-Date.parse(a+'T00:00:00Z'))/DAY);
@@ -16,7 +17,10 @@ export function statementBalances(rows){
 export function datesSpan(rows){const dates=rows.map(t=>t.date).filter(Boolean).sort();return dates.length?{from:dates[0],to:dates.at(-1)}:null;}
 // Per-account coverage and reconciliation. Statements without a confirmed period use their transaction dates,
 // which may start or end a few days inside the real period, so only longer gaps are reported for them.
+// Investment accounts hold units, not cash: their statements have no opening or closing balance, so only coverage is
+// checked (any balance typed in earlier is ignored) and a complete record is 'covered' rather than 'balanced'.
 export function accountBooks(state,accountId){
+ const investment=isInvestment((state.accounts||[]).find(a=>a.id===accountId));
  // Prefix sums over date-sorted amounts keep every range sum O(log n) for large ledgers.
  const txns=state.transactions.filter(t=>t.accountId===accountId).sort((a,b)=>a.date<b.date?-1:a.date>b.date?1:0),cum=[0],spans={};
  for(const t of txns){cum.push(cum.at(-1)+t.amount);const s=spans[t.statementId];if(!s)spans[t.statementId]={from:t.date,to:t.date};else s.to=t.date;}
@@ -24,7 +28,7 @@ export function accountBooks(state,accountId){
  const sumBetween=(from,to)=>from>to?0:cum[index(to,true)]-cum[index(from,false)];
  const statements=state.statements.filter(s=>s.accountId===accountId).map(s=>{
   const confirmed=!!(s.from&&s.to),span=confirmed?{from:s.from,to:s.to}:spans[s.id];
-  return span&&{id:s.id,name:s.name,...span,confirmed,opening:s.opening,closing:s.closing};
+  return span&&{id:s.id,name:s.name,...span,confirmed,opening:investment?null:s.opening,closing:investment?null:s.closing};
  }).filter(Boolean).sort((a,b)=>a.from.localeCompare(b.from)||a.to.localeCompare(b.to));
  const gaps=[],breaks=[];let end=null,endConfirmed=true;
  for(const s of statements){
@@ -37,9 +41,9 @@ export function accountBooks(state,accountId){
  const start=statements.find(s=>known(s.opening)),latest=[...statements].reverse().find(s=>known(s.closing));
  const overall=start&&latest&&latest.to>=start.from?latest.closing-start.opening-sumBetween(start.from,latest.to):null;
  const explained=gaps.length+breaks.length+Object.values(checks).filter(d=>d).length,issues=explained+(overall&&!explained?1:0);
- return {statements,gaps,breaks,checks,overall,issues,from:statements[0]?.from||null,to:end,
+ return {statements,gaps,breaks,checks,overall,issues,investment,from:statements[0]?.from||null,to:end,
   balance:latest?{amount:latest.closing,date:latest.to}:null,
-  status:!statements.length?'empty':issues?'attention':start&&latest?'balanced':'unverified'};
+  status:!statements.length?'empty':issues?'attention':investment?'covered':start&&latest?'balanced':'unverified'};
 }
 // A statement being imported can overlap days already imported for its account (a 15 Oct–15 Nov file after an
 // October one). Rows already in the ledger are found even when the narration differs between the two files (a PDF

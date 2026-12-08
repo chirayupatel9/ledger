@@ -166,6 +166,15 @@ try{
  tx=(await state()).state.transactions;const sipLinked=tx.filter(t=>/^sip\d$/.test(t.id));
  assert.ok(sipLinked.every(t=>t.transferId&&t.category==='Investments'&&t.type==='Transfer'));assert.equal(new Set(sipLinked.map(t=>t.transferId)).size,4);
  assert.equal(tx.filter(t=>t.accountId==='mf'&&/^Stamp duty/.test(t.description)).reduce((v,t)=>v+t.amount,0),-475);
+ // An Investment account has no opening or closing balance: coverage only, no prompt for balances, no balance fields.
+ await page.goto(base+'/statements?account=mf');const mfBooks=page.locator('[data-books="mf"]');await mfBooks.waitFor();
+ assert.equal((await mfBooks.locator('.table-toolbar > .pill').innerText()).trim(),'No gaps');assert.match(await mfBooks.innerText(),/no opening or closing balance/);
+ const mfStatement=page.locator('.statement',{hasText:'sip-report.xlsx'});assert.doesNotMatch(await mfStatement.innerText(),/No balances|Opening|Closing/);
+ await mfStatement.getByRole('button',{name:'Details'}).click();await page.locator('#statement-form').waitFor();
+ assert.equal(await page.locator('#statement-form [name="opening"], #statement-form [name="closing"]').count(),0,'no balance fields for an investment statement');
+ await page.locator('#modal [data-action="close"]').first().click();await page.locator('#modal').waitFor({state:'hidden'});
+ await page.goto(base+'/accounts');const mfCard=page.locator('.bank-card',{hasText:'Mutual funds'});await mfCard.waitFor();
+ assert.doesNotMatch(await mfCard.innerText(),/balances to verify/);assert.match(await mfCard.innerText(),/Covers /);
 
  // 8. Paging: a large ledger renders 200 rows at a time.
  const other=await browser.newContext();assert.equal((await other.request.post(base+'/api/auth/sign-in/email',{headers:{Origin:base},data:{email:users[1].email,password:users[1].password}})).status(),200);
