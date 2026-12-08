@@ -51,7 +51,7 @@ export function createTaxViews({getState,money,esc,icon,save=null,render=()=>{},
   const num=(label,path,value,scale,hint,extra={})=>field(`<span>${label}${hint?` <small class="sub">${hint}</small>`:''}</span>`,input({type:'text',inputmode:'decimal',autocomplete:'off','data-tax':path,'data-scale':scale,value:show(value,scale,4),...extra}));
   const st=getState(),history=st.rates||[],now=rateOn(history,today()),a=yearActuals(st,{year});
   // Recorded receipts move the projection past the months they paid for.
-  const next=a.receipts?.through&&nextMonth(a.receipts.through),after=next&&next>startMonth(s,year,today())?next:null;
+  const next=a.receipts?.through&&nextMonth(a.receipts.through),after=next?(next>first?next:first):null;
   const recorded=(label,text,tab)=>field(label,`<p class="tax-rate-note">${text} ${btn('Open',{type:'button',data:{'tax-view':tab}})}</p>`);
   const rateFields=history.length?field('Hourly rate',`<p class="tax-rate-note">${now?`<b>${rateLabel(now)}</b> today, `:''}from your rate history (${history.length} rate${history.length===1?'':'s'}). ${btn('Edit rates',{type:'button',data:{'tax-view':'income'}})}</p>`)
    :`${num('Hourly rate ($)','scenario.centsPerHour',s.centsPerHour,100,'',{placeholder:'45'})}${num('New rate from a date ($)','scenario.raise.centsPerHour',r.centsPerHour,100,'optional',{placeholder:'55'})}${field('<span>Raise starts <small class="sub">not retroactive</small></span>',input({type:'date','data-tax':'scenario.raise.from',value:plain(r.from),min:`${year}-04-01`,max:`${year+1}-03-31`}))}`;
@@ -193,7 +193,7 @@ export function createTaxViews({getState,money,esc,icon,save=null,render=()=>{},
  }
  function invoicesCard(year){
   const st=getState(),sum=invoiceSummary(st.invoices,{year,today:today()}),list=(st.invoices||[]).filter(v=>v.period>=`${year}-04`&&v.period<=`${year+1}-03`).sort((a,b)=>a.period<b.period?1:a.period>b.period?-1:0);
-  const actions=v=>`<span class="tax-line-actions">${v.status==='draft'?btn('Mark sent',{data:{'inv-sent':v.id}}):v.status==='sent'?btn('Mark paid',{data:{'inv-paid':v.id}}):''}${v.pdfFileId?`<a class="btn" href="/api/files/${encodeURIComponent(v.pdfFileId)}" download aria-label="Stored PDF of invoice ${esc(v.number)}">${icon('download',12)} Sent PDF</a>`:btn(`${icon('download',12)} PDF`,{data:{'inv-pdf':v.id},attrs:{'aria-label':`PDF of invoice ${v.number}`}})}${btn('Edit',{data:{'inv-edit':v.id}})}${btn(icon('trash',13),{data:{'inv-remove':v.id},attrs:{'aria-label':`Remove invoice ${v.number}`}})}</span>`;
+  const actions=v=>`<span class="tax-line-actions">${v.status==='draft'?btn('Mark sent',{data:{'inv-sent':v.id}}):v.status==='sent'?btn('Mark paid',{data:{'inv-paid':v.id}}):''}${v.pdfFileId?`<a class="btn" href="/api/files/${encodeURIComponent(v.pdfFileId)}" download aria-label="Stored PDF of invoice ${esc(v.number)}">${icon('download',12)} Sent PDF</a>`:''}${btn(`${icon('download',12)} PDF`,{data:{'inv-pdf':v.id},attrs:{'aria-label':`PDF of invoice ${v.number}`}})}${btn('Edit',{data:{'inv-edit':v.id}})}${btn(icon('trash',13),{data:{'inv-remove':v.id},attrs:{'aria-label':`Remove invoice ${v.number}`}})}</span>`;
   const rows=list.map(v=>`<tr><td>${monthName(v.period)}</td><td>${esc(v.number)}</td><td class="amount tax-sec">${hoursLabel(v.hours)}</td><td class="amount tax-sec">${rateLabel(v.centsPerHour)}</td><td class="amount">${usd(v.amountCents)}</td><td>${invoiceStatus(v)}</td><td class="tax-sec">${fmtDate(v.dueOn)}</td><td>${actions(v)}</td></tr>`).join('');
   // On a phone each invoice is a short stack instead of a table row (shown or hidden by the stylesheet).
   const items=list.map(v=>`<div class="tax-inv-item"><div class="tax-inv-top"><span><b>${monthName(v.period)}</b> <small class="sub">${esc(v.number)}</small></span><b>${usd(v.amountCents)}</b></div><div class="tax-inv-meta">${invoiceStatus(v)}<small class="sub">${hoursLabel(v.hours)} h at ${rateLabel(v.centsPerHour)} · due ${fmtDate(v.dueOn)}</small></div>${actions(v)}</div>`).join('');
@@ -205,7 +205,8 @@ export function createTaxViews({getState,money,esc,icon,save=null,render=()=>{},
  }
  // Files for your CA, built from everything on this page.
  function exportsCard(year){
-  const files=caFiles(getState(),{year,today:today()}),rows=f=>Math.max(0,f.rows.filter(r=>r.length>1).length-1);
+  // Data rows only: not the first header, nor the header that follows a blank line before a second table.
+  const files=caFiles(getState(),{year,today:today()}),rows=f=>f.rows.filter((r,i)=>i>0&&r.length>1&&f.rows[i-1].length>0).length;
   return `<div class="card tax-exports" id="tax-exports"><div class="table-toolbar"><div><h2>For your CA</h2><p class="sub">${esc(rulesFor(year).yearLabel)} as CSV files: amounts in rupees (dollars where marked), two decimals, one file each. Estimates, not tax advice.</p></div>${btn(`${icon('download',13)} Download all`,{variant:'primary',id:'tax-export-all'})}</div>
    ${files.map(f=>line(`${esc(f.label)} <small class="sub">${esc(f.name)} · ${rows(f)} row${rows(f)===1?'':'s'}</small>`,btn(`${icon('download',12)} CSV`,{data:{'tax-export':f.id},attrs:{'aria-label':`Download ${f.label} as CSV`}}))).join('')}</div>`;
  }
@@ -219,7 +220,7 @@ export function createTaxViews({getState,money,esc,icon,save=null,render=()=>{},
    ${area('fromAddress','Your address',p.fromAddress)}${area('clientAddress','Client’s billing address',p.clientAddress)}
    ${field('<span>LUT ARN <small class="sub">optional; adds the export wording</small></span>',input({type:'text',name:'lutArn',maxlength:40,autocomplete:'off',value:p.lutArn||''}))}
    ${field('<span>GSTIN <small class="sub">optional; printed on this PDF only, never saved</small></span>',input({type:'text',name:'gstin',maxlength:15,autocomplete:'off',spellcheck:'false'}))}</div>
-   ${keep?`<label class="check tax-check"><input type="checkbox" name="keep" checked> Keep a copy with the invoice, as sent (stored encrypted)</label>`:''}
+   ${keep?`<label class="check tax-check"><input type="checkbox" name="keep"${v.pdfFileId?'':' checked'}> ${v.pdfFileId?'Replace the copy kept with the invoice with this one':'Keep a copy with the invoice, as sent (stored encrypted)'}</label>`:''}
    <p class="sub">No bank details are printed: payment follows your contract. Your letterhead and the client’s are kept for next time.</p>
    <div class="tax-actions">${btn(`${icon('download',13)} Download PDF`,{variant:'primary',type:'submit',id:'tax-pdf-save'})}${btn('Cancel',{type:'button',id:'tax-pdf-cancel'})}</div></form>`;
  }
@@ -242,9 +243,12 @@ export function createTaxViews({getState,money,esc,icon,save=null,render=()=>{},
  function fircCell(r){return r.fircFileId?`<a href="/api/files/${encodeURIComponent(r.fircFileId)}" download>${icon('download',12)} ${r.fircRef?esc(r.fircRef):'FIRC'}</a>`:r.fircRef?esc(r.fircRef):'<span class="sub">—</span>';}
  function remitCheck(r){const c=fxCheck(r);return c.ok?'':`<span class="tax-short" title="Expected about ${money(c.expected)} from the rate and fee">${icon('alert',12)} Check the rate</span>`;}
  function remitFormHtml(year){
-  const v=remitForm.values,st=getState(),client=v.kind!=='own',paid=(st.invoices||[]).filter(i=>i.status==='paid'||(v.invoiceIds||[]).includes(i.id));
+  const v=remitForm.values,st=getState(),client=v.kind!=='own';
+  // The year's paid invoices no other client transfer covers yet, and those this one covers.
+  const coveredElsewhere=new Set((st.remittances||[]).filter(r=>r.kind==='client'&&r.id!==remitForm.id).flatMap(r=>r.invoiceIds||[]));
+  const paid=(st.invoices||[]).filter(i=>(v.invoiceIds||[]).includes(i.id)||(i.status==='paid'&&i.period>=`${year}-04`&&i.period<=`${year+1}-03`&&!coveredElsewhere.has(i.id)));
   const taken=new Set((st.remittances||[]).filter(r=>r.id!==remitForm.id).map(r=>r.transactionId).filter(Boolean));
-  const credits=(st.transactions||[]).filter(t=>t.amount>0&&t.type!=='Refund'&&t.date>=`${year}-04-01`&&t.date<=`${year+1}-03-31`&&!taken.has(t.id)&&(t.id===v.transactionId||unmatchedCredits(st,{year}).some(u=>u.id===t.id)));
+  const open=new Set(unmatchedCredits(st,{year}).map(t=>t.id)),credits=(st.transactions||[]).filter(t=>t.amount>0&&t.type!=='Refund'&&t.date>=`${year}-04-01`&&t.date<=`${year+1}-03-31`&&!taken.has(t.id)&&(t.id===v.transactionId||open.has(t.id)));
   const label=t=>`${fmtDate(t.date)} · ${transactionLabel(t,st.titleRules||[]).title} · ${money(t.amount)}`;
   const keyed=fileStatus?.keyConfigured;
   return `<form class="settings-body tax-pay-form" id="tax-remit-form" novalidate><h3>${remitForm.id?'Edit transfer':'Record a transfer'}</h3><div class="form-grid">
@@ -287,9 +291,14 @@ export function createTaxViews({getState,money,esc,icon,save=null,render=()=>{},
    <p class="tax-inv-amount" id="tax-exp-amount" role="status">Allowable: <b>${money(Math.round(-t.amount*(v.pct||0)/100))}</b>${v.from==='payee'?' <small class="sub">· as you set for this payee before</small>':''}</p>
    <div class="tax-actions">${btn('Save',{variant:'primary',type:'submit',id:'tax-exp-save'})}${btn('Cancel',{type:'button',id:'tax-exp-cancel'})}</div></form>`;
  }
+ // Up to eight of the year's payments matching the search, without a business share yet.
+ function expenseMatches(year){
+  const st=getState(),q=expenseQuery.trim().toLowerCase(),label=t=>esc(transactionLabel(t,st.titleRules||[]).title);if(q.length<2)return '';
+  const matches=st.transactions.filter(t=>t.amount<0&&!t.business&&t.date>=`${year}-04-01`&&t.date<=`${year+1}-03-31`&&`${t.description} ${t.category}`.toLowerCase().includes(q)||(t.amount<0&&!t.business&&t.date>=`${year}-04-01`&&t.date<=`${year+1}-03-31`&&transactionLabel(t,st.titleRules||[]).title.toLowerCase().includes(q))).sort((a,b)=>a.date<b.date?1:-1).slice(0,8);
+  return matches.length?matches.map(t=>`<div class="report-line tax-found"><span>${fmtDate(t.date)} · ${label(t)} <small class="sub">${esc(t.category)}</small></span><span class="tax-line-actions"><b>${money(-t.amount)}</b>${btn('Add',{data:{'exp-edit':t.id}})}</span></div>`).join(''):'<p class="sub">No payments match.</p>';
+ }
  function expensesView(year){
   const st=getState(),fees=remittanceSummary(st,{year}).fees,e=businessExpenses(st,{year,fees}),found=businessSuggestions(st,{year}),label=t=>esc(transactionLabel(t,st.titleRules||[]).title),limit=rulesFor(year).cashLimitPerPayeePerDay;
-  const q=expenseQuery.trim().toLowerCase(),matches=q.length<2?[]:st.transactions.filter(t=>t.amount<0&&!t.business&&t.date>=`${year}-04-01`&&t.date<=`${year+1}-03-31`&&`${t.description} ${transactionLabel(t,st.titleRules||[]).title} ${t.category}`.toLowerCase().includes(q)).sort((a,b)=>a.date<b.date?1:-1).slice(0,8);
   const flagged=new Set(e.flags.flatMap(g=>g.transactions.map(t=>t.id)));
   const actions=t=>`<span class="tax-line-actions">${btn('Edit',{data:{'exp-edit':t.id}})}${btn(icon('trash',13),{data:{'exp-remove':t.id},attrs:{'aria-label':`Not a business expense: ${transactionLabel(t,st.titleRules||[]).title} on ${fmtDate(t.date)}`}})}</span>`;
   const cash=t=>flagged.has(t.id)?`<span class="tax-short">${icon('alert',12)} Cash over ₹${limit.toLocaleString('en-IN')}</span>`:'';
@@ -304,7 +313,7 @@ export function createTaxViews({getState,money,esc,icon,save=null,render=()=>{},
     ${e.heads.length?`<div class="tax-exp-heads">${e.heads.map(h=>line(`${esc(h.label)} <small class="sub">${h.transferFees?`transfer fees from Receipts${h.count?` + ${h.count} payment${h.count===1?'':'s'}`:''}`:`${h.count} payment${h.count===1?'':'s'}`}${h.gst?` · ${h.gst} with GST invoice`:''}</small>`,money(h.allowable))).join('')}${line('<b>Allowable</b>',`<b>${money(e.total)}</b>`,'total')}</div>`:''}
     ${e.rows.length?`<div class="table-wrap"><table><thead><tr><th>Date</th><th>Payee and head</th><th class="amount tax-sec">Paid</th><th class="amount">Share</th><th class="tax-sec">Paid by</th><th class="amount">Allowable</th><th></th></tr></thead><tbody>${rows}</tbody></table></div><div class="tax-inv-list">${items}</div>`:'<p class="insight">No business expenses yet for this year. Tag payments “Business expense” in Transactions, or find one below.</p>'}
     ${expenseForm?expenseFormHtml():`<div class="settings-body tax-exp-search"><h3>Add a payment</h3>${field('Search this year’s payments',input({type:'search',id:'tax-exp-q',autocomplete:'off',placeholder:'e.g. broadband, github, ca fees',value:expenseQuery}))}
-     <div id="tax-exp-matches">${matches.map(t=>`<div class="report-line tax-found"><span>${fmtDate(t.date)} · ${label(t)} <small class="sub">${esc(t.category)}</small></span><span class="tax-line-actions"><b>${money(-t.amount)}</b>${btn('Add',{data:{'exp-edit':t.id}})}</span></div>`).join('')}${q.length>=2&&!matches.length?'<p class="sub">No payments match.</p>':''}</div></div>`}</div>`;
+     <div id="tax-exp-matches">${expenseMatches(year)}</div></div>`}</div>`;
  }
  // Assets: what you bought for work, depreciated by block on the written-down value.
  const blockLabel=Object.fromEntries(assetBlocks.map(b=>[b.id,b.label]));
@@ -453,7 +462,9 @@ export function createTaxViews({getState,money,esc,icon,save=null,render=()=>{},
     if(gstin&&!gstinPattern.test(gstin))return refuse(pdf,'gstin','A GSTIN is 15 characters, like 29ABCDE1234F1Z5. Leave it empty to leave it off.');
     const invoicing={};for(const k of ['fromName','fromAddress','clientName','clientAddress','lutArn']){const t=String(d[k]||'').trim();if(/[A-Z]{5}[0-9]{4}[A-Z]/i.test(t))return refuse(pdf,k,'Keep PAN and GSTIN out of these: type the GSTIN in its own field.');if(t)invoicing[k]=t;}
     const bytes=invoicePdf(v,{profile:invoicing,gstin}),name=invoiceFileName(v);download?.(bytes,name,'application/pdf');
-    let fileId;if(d.keep){busy=true;try{fileId=crypto.randomUUID();const body=new FormData();body.append('file',new File([bytes],name,{type:'application/pdf'}));body.append('id',fileId);await api('/api/files',{method:'POST',body});}
+    // A copy uploaded for a save that then failed is reused when the PDF is the same, so a retry stores nothing twice.
+    const same=pdfForm.uploaded&&pdfForm.uploaded.bytes.length===bytes.length&&pdfForm.uploaded.bytes.every((b,i)=>b===bytes[i]);
+    let fileId;if(d.keep){busy=true;try{fileId=same?pdfForm.uploaded.id:crypto.randomUUID();const body=new FormData();body.append('file',new File([bytes],name,{type:'application/pdf'}));body.append('id',fileId);await api('/api/files',{method:'POST',body});pdfForm.uploaded={id:fileId,bytes};}
      catch(err){fileId=undefined;toast(err.message||'The copy could not be stored.');}finally{busy=false;}}
     store(s=>{const t=s.taxProfile||{};s.taxProfile={...t};if(Object.keys(invoicing).length)s.taxProfile.invoicing=invoicing;else delete s.taxProfile.invoicing;if(fileId)s.invoices=s.invoices.map(x=>x.id===v.id?{...x,pdfFileId:fileId}:x);},
      fileId?'Invoice PDF kept':'Invoice details saved',fileId?`${name} downloaded; a copy is kept with the invoice`:`${name} downloaded`);};
@@ -512,7 +523,8 @@ export function createTaxViews({getState,money,esc,icon,save=null,render=()=>{},
    if(v.feeAmount===null||(v.feeCurrency==='USD'&&(v.feeAmount||0)>=v.usdCents))return refuse(form,'fee','Enter the fee as a number, less than the dollars sent, or leave it empty.');
    if(!v.inrPaise)return refuse(form,'inr','Enter the rupees credited to your bank, above zero.');
    if(v.fircRef&&(!/^[A-Za-z0-9/-]{1,60}$/.test(v.fircRef)||/[A-Z]{5}[0-9]{4}[A-Z]/i.test(v.fircRef)))return refuse(form,'fircRef','Use up to 60 letters, digits, dashes or slashes for the FIRC reference, and never your PAN.');
-   const upload=f('firc')?.files?.[0];let fircFileId=old?.fircFileId;
+   // A copy uploaded for a save that then failed stays on the form (below), so a retry reuses it instead of storing another.
+   const upload=f('firc')?.files?.[0];let fircFileId=remitForm.values.fircFileId;
    if(upload){
     if(!/\.(pdf|jpe?g|png|webp)$/i.test(upload.name))return refuse(form,'firc','Attach the FIRC as a PDF or a photo (JPG, PNG or WebP).');
     busy=true;try{const fileId=crypto.randomUUID(),body=new FormData();body.append('file',upload,upload.name);body.append('id',fileId);await api('/api/files',{method:'POST',body});fircFileId=fileId;}
@@ -520,6 +532,7 @@ export function createTaxViews({getState,money,esc,icon,save=null,render=()=>{},
    }
    const remittance={id,kind:v.kind,...(v.sentOn?{sentOn:v.sentOn}:{}),creditedOn:v.creditedOn,usdCents:v.usdCents,...(v.feeAmount?{feeAmount:v.feeAmount,feeCurrency:v.feeCurrency}:{}),rateE4:v.rateE4,inrPaise:v.inrPaise,
     ...(v.kind==='client'&&v.invoiceIds.length?{invoiceIds:v.invoiceIds}:{}),...(v.fircRef?{fircRef:v.fircRef}:{}),...(fircFileId?{fircFileId}:{}),...(v.transactionId?{transactionId:v.transactionId}:{})};
+   remitForm.values=structuredClone(remittance); // what the form shows again if the save fails
    const linked=v.transactionId&&st().transactions.find(t=>t.id===v.transactionId);
    store(s=>{s.remittances=[...(s.remittances||[]).filter(r=>r.id!==id),remittance];
     // The bank credit now says what it is: business income, or a transfer of your own money.
@@ -540,7 +553,9 @@ export function createTaxViews({getState,money,esc,icon,save=null,render=()=>{},
    store(s=>{s.transactions=s.transactions.map(t=>all.has(t.id)?apply(t,all.get(t.id)):t);},'Business expenses added',`${all.size} business expense${all.size===1?'':'s'} added`);});
   document.querySelectorAll('[data-exp-skip]').forEach(el=>el.onclick=()=>store(s=>{const p=s.taxProfile||{};s.taxProfile={...p,notBusiness:[...(p.notBusiness||[]),el.dataset.expSkip]};},'Not a business expense','No longer suggested as a business expense'));
   document.querySelectorAll('[data-exp-remove]').forEach(el=>el.onclick=()=>store(s=>{s.transactions=s.transactions.map(t=>{if(t.id!==el.dataset.expRemove)return t;const {business,...rest}=t;return rest.taxTag==='business-expense'?(({taxTag,...r})=>r)(rest):rest;});},'Business expense removed','No longer a business expense. Undo with Ctrl+Z.'));
-  const q=$('#tax-exp-q');if(q)q.oninput=()=>{expenseQuery=q.value;const at=q.selectionStart;render();const again=$('#tax-exp-q');if(again){again.focus();try{again.setSelectionRange(at,at)}catch{}}};
+  // Searching redraws only the matches, so the field keeps focus and nothing else is rebuilt as you type.
+  const q=$('#tax-exp-q'),box=$('#tax-exp-matches');
+  if(q&&box){let timer=0;q.oninput=()=>{expenseQuery=q.value;clearTimeout(timer);timer=setTimeout(()=>{box.innerHTML=expenseMatches(year);box.querySelectorAll('[data-exp-edit]').forEach(el=>el.onclick=()=>open(el.dataset.expEdit));},120);};}
   const form=$('#tax-exp-form');if(!form)return;
   const f=name=>form.querySelector(`[name="${name}"]`),t=find(expenseForm.id);
   const share=()=>{const n=Number(f('pct').value);return /^\d{1,3}$/.test(f('pct').value.trim())&&n>=1&&n<=100?n:null;};

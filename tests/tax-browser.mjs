@@ -191,7 +191,7 @@ try{
  await exp.locator('[name="pct"]').fill('60');await exp.locator('#tax-exp-amount').getByText('₹707.40').waitFor();await exp.locator('[name="gst"]').check();
  await exp.locator('#tax-exp-save').click();await toast.getByText('Internet: 60% of ₹1,179.00').waitFor();
  await found.getByRole('button',{name:'Accept',exact:true}).click();await toast.getByText('Software and cloud services: 100% of ₹1,700.00').waitFor();await found.waitFor({state:'detached'});
- for(const n of ['1','2']){await page.locator('#tax-exp-q').pressSequentially('raju');const add=page.locator('#tax-exp-matches .tax-found').first();assert.equal(await page.locator('#tax-exp-matches .tax-found').count(),n==='1'?2:1);
+ for(const n of ['1','2']){await page.locator('#tax-exp-q').pressSequentially('raju');const add=page.locator('#tax-exp-matches .tax-found').first();await add.waitFor();assert.equal(await page.locator('#tax-exp-matches .tax-found').count(),n==='1'?2:1);
   await add.getByRole('button',{name:'Add'}).click();await exp.waitFor();assert.equal(await exp.locator('[name="method"]').inputValue(),'cash','an ATM or cash narration is cash');
   await exp.locator('[name="pct"]').fill('100');await exp.locator('#tax-exp-save').click();await toast.getByText(/of ₹(6|5),000\.00/).waitFor();}
  await page.locator('.tax-warning',{hasText:'Cash over ₹10,000 to one payee in a day is not allowed'}).waitFor();

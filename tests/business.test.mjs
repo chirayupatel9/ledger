@@ -40,6 +40,8 @@ test('cash over ₹10,000 to one payee in a day is flagged and counts as nil',()
  const e=businessExpenses({accounts,transactions:rows},{year:2026});
  assert.equal(e.total,1000000+900000+900000+2000000,'the flagged ₹11,000 is left out');
  assert.equal(e.blocked,1100000);
+ const noMethod=rows.slice(0,2).map(t=>({...t,description:'ATM CASH PAID TO RAJU',business:{head:'home-office',pct:100}}));
+ assert.equal(cashFlags(noMethod,{year:2026,accounts}).length,1,'a share saved without a method is still cash when the narration says so');
 });
 
 test('the year’s expenses by head, with transfer fees from Receipts',()=>{
