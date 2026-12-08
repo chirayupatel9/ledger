@@ -196,9 +196,12 @@ export function createTaxViews({getState,money,esc,icon,save=null,render=()=>{},
  function fircCell(r){return r.fircFileId?`<a href="/api/files/${encodeURIComponent(r.fircFileId)}" download>${icon('download',12)} ${r.fircRef?esc(r.fircRef):'FIRC'}</a>`:r.fircRef?esc(r.fircRef):'<span class="sub">—</span>';}
  function remitCheck(r){const c=fxCheck(r);return c.ok?'':`<span class="tax-short" title="Expected about ${money(c.expected)} from the rate and fee">${icon('alert',12)} Check the rate</span>`;}
  function remitFormHtml(year){
-  const v=remitForm.values,st=getState(),client=v.kind!=='own',paid=(st.invoices||[]).filter(i=>i.status==='paid'||(v.invoiceIds||[]).includes(i.id));
+  const v=remitForm.values,st=getState(),client=v.kind!=='own';
+  // The year's paid invoices no other client transfer covers yet, and those this one covers.
+  const coveredElsewhere=new Set((st.remittances||[]).filter(r=>r.kind==='client'&&r.id!==remitForm.id).flatMap(r=>r.invoiceIds||[]));
+  const paid=(st.invoices||[]).filter(i=>(v.invoiceIds||[]).includes(i.id)||(i.status==='paid'&&i.period>=`${year}-04`&&i.period<=`${year+1}-03`&&!coveredElsewhere.has(i.id)));
   const taken=new Set((st.remittances||[]).filter(r=>r.id!==remitForm.id).map(r=>r.transactionId).filter(Boolean));
-  const credits=(st.transactions||[]).filter(t=>t.amount>0&&t.type!=='Refund'&&t.date>=`${year}-04-01`&&t.date<=`${year+1}-03-31`&&!taken.has(t.id)&&(t.id===v.transactionId||unmatchedCredits(st,{year}).some(u=>u.id===t.id)));
+  const open=new Set(unmatchedCredits(st,{year}).map(t=>t.id)),credits=(st.transactions||[]).filter(t=>t.amount>0&&t.type!=='Refund'&&t.date>=`${year}-04-01`&&t.date<=`${year+1}-03-31`&&!taken.has(t.id)&&(t.id===v.transactionId||open.has(t.id)));
   const label=t=>`${fmtDate(t.date)} · ${transactionLabel(t,st.titleRules||[]).title} · ${money(t.amount)}`;
   const keyed=fileStatus?.keyConfigured;
   return `<form class="settings-body tax-pay-form" id="tax-remit-form" novalidate><h3>${remitForm.id?'Edit transfer':'Record a transfer'}</h3><div class="form-grid">
@@ -416,7 +419,8 @@ export function createTaxViews({getState,money,esc,icon,save=null,render=()=>{},
    if(v.feeAmount===null||(v.feeCurrency==='USD'&&(v.feeAmount||0)>=v.usdCents))return refuse(form,'fee','Enter the fee as a number, less than the dollars sent, or leave it empty.');
    if(!v.inrPaise)return refuse(form,'inr','Enter the rupees credited to your bank, above zero.');
    if(v.fircRef&&(!/^[A-Za-z0-9/-]{1,60}$/.test(v.fircRef)||/[A-Z]{5}[0-9]{4}[A-Z]/i.test(v.fircRef)))return refuse(form,'fircRef','Use up to 60 letters, digits, dashes or slashes for the FIRC reference, and never your PAN.');
-   const upload=f('firc')?.files?.[0];let fircFileId=old?.fircFileId;
+   // A copy uploaded for a save that then failed stays on the form (below), so a retry reuses it instead of storing another.
+   const upload=f('firc')?.files?.[0];let fircFileId=remitForm.values.fircFileId;
    if(upload){
     if(!/\.(pdf|jpe?g|png|webp)$/i.test(upload.name))return refuse(form,'firc','Attach the FIRC as a PDF or a photo (JPG, PNG or WebP).');
     busy=true;try{const fileId=crypto.randomUUID(),body=new FormData();body.append('file',upload,upload.name);body.append('id',fileId);await api('/api/files',{method:'POST',body});fircFileId=fileId;}
@@ -424,6 +428,7 @@ export function createTaxViews({getState,money,esc,icon,save=null,render=()=>{},
    }
    const remittance={id,kind:v.kind,...(v.sentOn?{sentOn:v.sentOn}:{}),creditedOn:v.creditedOn,usdCents:v.usdCents,...(v.feeAmount?{feeAmount:v.feeAmount,feeCurrency:v.feeCurrency}:{}),rateE4:v.rateE4,inrPaise:v.inrPaise,
     ...(v.kind==='client'&&v.invoiceIds.length?{invoiceIds:v.invoiceIds}:{}),...(v.fircRef?{fircRef:v.fircRef}:{}),...(fircFileId?{fircFileId}:{}),...(v.transactionId?{transactionId:v.transactionId}:{})};
+   remitForm.values=structuredClone(remittance); // what the form shows again if the save fails
    const linked=v.transactionId&&st().transactions.find(t=>t.id===v.transactionId);
    store(s=>{s.remittances=[...(s.remittances||[]).filter(r=>r.id!==id),remittance];
     // The bank credit now says what it is: business income, or a transfer of your own money.
