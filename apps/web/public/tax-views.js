@@ -7,6 +7,7 @@ import {toInr,feeInr,fxCheck,yearRemittances,linkedCredit,unmatchedCredits,remit
 import {businessHeads,paymentMethods,headLabel,allowable,suggestBusiness,businessSuggestions,businessExpenses,methodOf} from './business.js';
 import {assetBlocks,depreciationSchedule,daysInUse,businessCost,assetPayments} from './depreciation.js';
 import {caFiles,csvText} from './ca-export.js';
+import {invoicePdf,invoiceFileName,gstinPattern} from './invoice-document.js';
 import {fmtDate,istDate} from './format.js';
 import {btn,field,input,select,options} from './ui.js';
 // The Tax page: your assumptions for the year (hours, rate, a raise, the exchange rate, expenses and receipts so far),
@@ -20,12 +21,13 @@ export function createTaxViews({getState,money,esc,icon,save=null,render=()=>{},
  const profile=()=>draft||saved();
  // "Not this" on a suggested payment is saved at once, so it never makes the assumptions dirty.
  // Lists of suggestions you dismissed are saved at once, so they never make the assumptions dirty.
- const dismissed=['notPayments','notRemittances','notBusiness','openingWdv']; // and the opening WDV, saved from the Assets tab
+ const dismissed=['notPayments','notRemittances','notBusiness','openingWdv','invoicing']; // and the opening WDV, saved from the Assets tab
  const assumed=p=>JSON.stringify({...p,...Object.fromEntries(dismissed.map(k=>[k,undefined]))});
  const dirty=()=>!!draft&&assumed(draft)!==assumed(saved());
  let editing=null; // the id of the tax payment being edited
  let view='estimate',invoiceForm=null; // the page tab, and the invoice being added or edited ({id?, values})
  let expenseForm=null,expenseQuery=''; // the payment whose business share is being set ({id, values}), and the search for one to add
+ let pdfForm=null; // the invoice whose PDF is being made ({id})
  let assetForm=null; // the asset being added or edited ({id?, values})
  let remitForm=null,fileStatus=null; // the transfer being added or edited ({id?, values}), and whether stored files are encrypted
  const today=()=>istDate();
@@ -176,7 +178,7 @@ export function createTaxViews({getState,money,esc,icon,save=null,render=()=>{},
  }
  function invoicesCard(year){
   const st=getState(),sum=invoiceSummary(st.invoices,{year,today:today()}),list=(st.invoices||[]).filter(v=>v.period>=`${year}-04`&&v.period<=`${year+1}-03`).sort((a,b)=>a.period<b.period?1:a.period>b.period?-1:0);
-  const actions=v=>`<span class="tax-line-actions">${v.status==='draft'?btn('Mark sent',{data:{'inv-sent':v.id}}):v.status==='sent'?btn('Mark paid',{data:{'inv-paid':v.id}}):''}${btn('Edit',{data:{'inv-edit':v.id}})}${btn(icon('trash',13),{data:{'inv-remove':v.id},attrs:{'aria-label':`Remove invoice ${v.number}`}})}</span>`;
+  const actions=v=>`<span class="tax-line-actions">${v.status==='draft'?btn('Mark sent',{data:{'inv-sent':v.id}}):v.status==='sent'?btn('Mark paid',{data:{'inv-paid':v.id}}):''}${v.pdfFileId?`<a class="btn" href="/api/files/${encodeURIComponent(v.pdfFileId)}" download aria-label="Stored PDF of invoice ${esc(v.number)}">${icon('download',12)} Sent PDF</a>`:btn(`${icon('download',12)} PDF`,{data:{'inv-pdf':v.id},attrs:{'aria-label':`PDF of invoice ${v.number}`}})}${btn('Edit',{data:{'inv-edit':v.id}})}${btn(icon('trash',13),{data:{'inv-remove':v.id},attrs:{'aria-label':`Remove invoice ${v.number}`}})}</span>`;
   const rows=list.map(v=>`<tr><td>${monthName(v.period)}</td><td>${esc(v.number)}</td><td class="amount tax-sec">${hoursLabel(v.hours)}</td><td class="amount tax-sec">${rateLabel(v.centsPerHour)}</td><td class="amount">${usd(v.amountCents)}</td><td>${invoiceStatus(v)}</td><td class="tax-sec">${fmtDate(v.dueOn)}</td><td>${actions(v)}</td></tr>`).join('');
   // On a phone each invoice is a short stack instead of a table row (shown or hidden by the stylesheet).
   const items=list.map(v=>`<div class="tax-inv-item"><div class="tax-inv-top"><span><b>${monthName(v.period)}</b> <small class="sub">${esc(v.number)}</small></span><b>${usd(v.amountCents)}</b></div><div class="tax-inv-meta">${invoiceStatus(v)}<small class="sub">${hoursLabel(v.hours)} h at ${rateLabel(v.centsPerHour)} · due ${fmtDate(v.dueOn)}</small></div>${actions(v)}</div>`).join('');
@@ -184,13 +186,27 @@ export function createTaxViews({getState,money,esc,icon,save=null,render=()=>{},
     ${metric('Outstanding',usd(sum.outstanding),'calendar','Sent, not yet paid')}${metric('Overdue',String(sum.overdue.length),'alert',sum.overdue.length?sum.overdue.map(v=>esc(v.number)).join(', '):`Payable within ${paymentTermDays} days`,sum.overdue.length>0)}</div>
    <div class="card tax-invoices" id="tax-invoices"><div class="table-toolbar"><div><h2>Invoices</h2><p class="sub">${esc(rulesFor(year).yearLabel)}. In USD; they count as receipts once the money reaches India (see Receipts).</p></div>${invoiceForm?'':btn(`${icon('plus',13)} New invoice`,{variant:'primary',id:'tax-inv-new'})}</div>
    ${list.length?`<div class="table-wrap"><table><thead><tr><th>Month</th><th>Number</th><th class="amount tax-sec">Hours</th><th class="amount tax-sec">Rate</th><th class="amount">Amount</th><th>Status</th><th class="tax-sec">Due</th><th></th></tr></thead><tbody>${rows}</tbody></table></div><div class="tax-inv-list">${items}</div>`:'<p class="insight">No invoices yet for this year.</p>'}
-   ${invoiceForm?invoiceFormHtml():''}</div>`;
+   ${invoiceForm?invoiceFormHtml():pdfForm?pdfFormHtml():''}</div>`;
  }
  // Files for your CA, built from everything on this page.
  function exportsCard(year){
   const files=caFiles(getState(),{year,today:today()}),rows=f=>Math.max(0,f.rows.filter(r=>r.length>1).length-1);
   return `<div class="card tax-exports" id="tax-exports"><div class="table-toolbar"><div><h2>For your CA</h2><p class="sub">${esc(rulesFor(year).yearLabel)} as CSV files: amounts in rupees (dollars where marked), two decimals, one file each. Estimates, not tax advice.</p></div>${btn(`${icon('download',13)} Download all`,{variant:'primary',id:'tax-export-all'})}</div>
    ${files.map(f=>line(`${esc(f.label)} <small class="sub">${esc(f.name)} · ${rows(f)} row${rows(f)===1?'':'s'}</small>`,btn(`${icon('download',12)} CSV`,{data:{'tax-export':f.id},attrs:{'aria-label':`Download ${f.label} as CSV`}}))).join('')}</div>`;
+ }
+ // The PDF of an invoice: your letterhead and the client's (kept for next time), and the GSTIN, typed each time and never
+ // stored. A copy can be kept with the invoice, encrypted, once it is sent.
+ function pdfFormHtml(){
+  const v=(getState().invoices||[]).find(x=>x.id===pdfForm.id);if(!v)return '';const p=getState().taxProfile?.invoicing||{},keep=fileStatus?.keyConfigured&&v.status!=='draft';
+  const area=(name,label,value)=>field(label,`<textarea class="input" name="${name}" rows="3" maxlength="400">${esc(value||'')}</textarea>`);
+  return `<form class="settings-body tax-pay-form" id="tax-pdf-form" novalidate><h3>PDF of invoice ${esc(v.number)} <small class="sub">${monthName(v.period)} · ${usd(v.amountCents)}</small></h3><div class="form-grid">
+   ${field('Your name',input({type:'text',name:'fromName',maxlength:120,autocomplete:'name',value:p.fromName||''}))}${field('Client',input({type:'text',name:'clientName',maxlength:120,autocomplete:'off',value:p.clientName||''}))}
+   ${area('fromAddress','Your address',p.fromAddress)}${area('clientAddress','Client’s billing address',p.clientAddress)}
+   ${field('<span>LUT ARN <small class="sub">optional; adds the export wording</small></span>',input({type:'text',name:'lutArn',maxlength:40,autocomplete:'off',value:p.lutArn||''}))}
+   ${field('<span>GSTIN <small class="sub">optional; printed on this PDF only, never saved</small></span>',input({type:'text',name:'gstin',maxlength:15,autocomplete:'off',spellcheck:'false'}))}</div>
+   ${keep?`<label class="check tax-check"><input type="checkbox" name="keep" checked> Keep a copy with the invoice, as sent (stored encrypted)</label>`:''}
+   <p class="sub">No bank details are printed: payment follows your contract. Your letterhead and the client’s are kept for next time.</p>
+   <div class="tax-actions">${btn(`${icon('download',13)} Download PDF`,{variant:'primary',type:'submit',id:'tax-pdf-save'})}${btn('Cancel',{type:'button',id:'tax-pdf-cancel'})}</div></form>`;
  }
  function incomeView(year){return `${invoicesCard(year)}${ratesCard(year)}`;}
 
@@ -351,7 +367,7 @@ export function createTaxViews({getState,money,esc,icon,save=null,render=()=>{},
  // Payments are saved as soon as you record, edit or remove one. A failed save puts the ledger back (see save()).
  async function store(change,action,message,onSaved){
   if(busy||!save)return;busy=true;
-  try{change(getState());if(await save(action)){editing=null;invoiceForm=null;remitForm=null;expenseForm=null;assetForm=null;onSaved?.();toast(message);}render();}finally{busy=false;}
+  try{change(getState());if(await save(action)){editing=null;invoiceForm=null;remitForm=null;expenseForm=null;assetForm=null;pdfForm=null;onSaved?.();toast(message);}render();}finally{busy=false;}
  }
  function bindPayments(){
   const card=$('#tax-payments');if(!card)return;const year=profileYear(profile(),today());
@@ -378,7 +394,7 @@ export function createTaxViews({getState,money,esc,icon,save=null,render=()=>{},
   document.querySelectorAll('[data-tax-view]').forEach(el=>el.onclick=async()=>{if(view===el.dataset.taxView)return;
    // Whether a FIRC copy can be stored depends on the server's file encryption; ask once, before the tab is drawn.
    if(el.dataset.taxView==='receipts'&&fileStatus===null&&api)fileStatus=await api('/api/files/status').catch(()=>({keyConfigured:false}));
-   view=el.dataset.taxView;invoiceForm=null;remitForm=null;expenseForm=null;assetForm=null;render();$(`#tax-view-${view}`)?.focus();});
+   view=el.dataset.taxView;invoiceForm=null;remitForm=null;expenseForm=null;assetForm=null;pdfForm=null;render();$(`#tax-view-${view}`)?.focus();});
   const tabs=[...document.querySelectorAll('.tax-page-tabs [data-tax-view]')];
   tabs.forEach((el,i)=>el.onkeydown=e=>{if(!['ArrowLeft','ArrowRight','Home','End'].includes(e.key))return;e.preventDefault();tabs[e.key==='Home'?0:e.key==='End'?tabs.length-1:(i+(e.key==='ArrowRight'?1:-1)+tabs.length)%tabs.length].click();});
  }
@@ -405,12 +421,26 @@ export function createTaxViews({getState,money,esc,icon,save=null,render=()=>{},
    },'Hourly rate added',`${rateLabel(cents)} from ${fmtDate(v.effectiveFrom)}`,()=>{if(moved&&draft?.scenario){delete draft.scenario.centsPerHour;delete draft.scenario.raise;}});
   };
   const find=id=>(st().invoices||[]).find(v=>v.id===id);
-  const open=values=>{invoiceForm=values;render();$('#tax-inv-form [name="period"]')?.focus();};
-  $('#tax-inv-new')?.addEventListener('click',()=>{const last=[...(st().invoices||[])].sort((a,b)=>a.period<b.period?1:-1)[0];open({values:invoiceDraft(st(),{period:last?nextMonth(last.period):today().slice(0,7),today:today()})});});
-  document.querySelectorAll('[data-inv-edit]').forEach(el=>el.onclick=()=>{const v=find(el.dataset.invEdit);if(v)open({id:v.id,values:{...v}});});
+  const open=values=>{invoiceForm=values;pdfForm=null;render();$('#tax-inv-form [name="period"]')?.focus();};
+  $('#tax-inv-new')?.addEventListener('click',()=>{pdfForm=null;const last=[...(st().invoices||[])].sort((a,b)=>a.period<b.period?1:-1)[0];open({values:invoiceDraft(st(),{period:last?nextMonth(last.period):today().slice(0,7),today:today()})});});
+  document.querySelectorAll('[data-inv-edit]').forEach(el=>el.onclick=()=>{pdfForm=null;const v=find(el.dataset.invEdit);if(v)open({id:v.id,values:{...v}});});
   document.querySelectorAll('[data-inv-paid]').forEach(el=>el.onclick=()=>{const v=find(el.dataset.invPaid);if(v)open({id:v.id,values:{...v,status:'paid',paidOn:today()>v.issuedOn?today():v.issuedOn,paidCents:v.amountCents}});});
   document.querySelectorAll('[data-inv-sent]').forEach(el=>el.onclick=()=>{const v=find(el.dataset.invSent);if(v)store(s=>{s.invoices=s.invoices.map(x=>x.id===v.id?{...x,status:'sent'}:x);},'Invoice sent',`Invoice ${v.number} marked as sent`);});
   document.querySelectorAll('[data-inv-remove]').forEach(el=>el.onclick=()=>{const v=find(el.dataset.invRemove);if(v)store(s=>{s.invoices=s.invoices.filter(x=>x.id!==v.id);},'Invoice removed',`Invoice ${v.number} removed. Undo with Ctrl+Z.`);});
+  document.querySelectorAll('[data-inv-pdf]').forEach(el=>el.onclick=async()=>{if(fileStatus===null&&api)fileStatus=await api('/api/files/status').catch(()=>({keyConfigured:false}));invoiceForm=null;pdfForm={id:el.dataset.invPdf};render();$('#tax-pdf-form [name="fromName"]')?.focus();});
+  const pdf=$('#tax-pdf-form');
+  if(pdf){
+   $('#tax-pdf-cancel').onclick=()=>{pdfForm=null;render();};
+   pdf.onsubmit=async e=>{e.preventDefault();if(busy)return;pdf.querySelectorAll('[aria-invalid]').forEach(el=>el.removeAttribute('aria-invalid'));
+    const v=find(pdfForm.id),d=Object.fromEntries(new FormData(pdf)),gstin=String(d.gstin||'').trim().toUpperCase();if(!v)return;
+    if(gstin&&!gstinPattern.test(gstin))return refuse(pdf,'gstin','A GSTIN is 15 characters, like 29ABCDE1234F1Z5. Leave it empty to leave it off.');
+    const invoicing={};for(const k of ['fromName','fromAddress','clientName','clientAddress','lutArn']){const t=String(d[k]||'').trim();if(/[A-Z]{5}[0-9]{4}[A-Z]/i.test(t))return refuse(pdf,k,'Keep PAN and GSTIN out of these: type the GSTIN in its own field.');if(t)invoicing[k]=t;}
+    const bytes=invoicePdf(v,{profile:invoicing,gstin}),name=invoiceFileName(v);download?.(bytes,name,'application/pdf');
+    let fileId;if(d.keep){busy=true;try{fileId=crypto.randomUUID();const body=new FormData();body.append('file',new File([bytes],name,{type:'application/pdf'}));body.append('id',fileId);await api('/api/files',{method:'POST',body});}
+     catch(err){fileId=undefined;toast(err.message||'The copy could not be stored.');}finally{busy=false;}}
+    store(s=>{const t=s.taxProfile||{};s.taxProfile={...t};if(Object.keys(invoicing).length)s.taxProfile.invoicing=invoicing;else delete s.taxProfile.invoicing;if(fileId)s.invoices=s.invoices.map(x=>x.id===v.id?{...x,pdfFileId:fileId}:x);},
+     fileId?'Invoice PDF kept':'Invoice details saved',fileId?`${name} downloaded; a copy is kept with the invoice`:`${name} downloaded`);};
+  }
   const form=$('#tax-inv-form');if(!form)return;
   const f=name=>form.querySelector(`[name="${name}"]`),amount=()=>{const h=parse(f('hours').value,100),r=parse(f('rate').value,100);$('#tax-inv-amount').innerHTML=`Amount: <b>${h&&r?usd(invoiceAmount(h,r)):'—'}</b>`;};
   f('rate').addEventListener('input',()=>{form.dataset.rateEdited='1';amount();});f('hours').addEventListener('input',amount);f('dueOn').addEventListener('input',()=>{form.dataset.dueEdited='1';});
@@ -434,7 +464,7 @@ export function createTaxViews({getState,money,esc,icon,save=null,render=()=>{},
    if(paid&&received===null)return refuse(form,'paid','Enter the amount received in dollars, or leave it empty for the full amount.');
    const services=String(v.services||'').trim();if(/[A-Z]{5}[0-9]{4}[A-Z]/i.test(services))return refuse(form,'services','Services can’t hold a PAN.');
    const invoice={id,number,period:v.period,hours,centsPerHour:rate,amountCents:invoiceAmount(hours,rate),issuedOn:v.issuedOn,dueOn:v.dueOn,status:['draft','sent','paid'].includes(v.status)?v.status:'draft',
-    ...(paid?{paidOn:v.paidOn,...(received?{paidCents:received}:{})}:{}),...(services?{services}:{})};
+    ...(paid?{paidOn:v.paidOn,...(received?{paidCents:received}:{})}:{}),...(services?{services}:{}),...(find(id)?.pdfFileId?{pdfFileId:find(id).pdfFileId}:{})};
    store(s=>{s.invoices=[...(s.invoices||[]).filter(x=>x.id!==id),invoice];},invoiceForm.id?'Invoice updated':'Invoice added',invoiceForm.id?`Invoice ${number} saved`:`Invoice ${number} added`);
   };
  }
@@ -554,6 +584,6 @@ export function createTaxViews({getState,money,esc,icon,save=null,render=()=>{},
     ${stat('Projected receipts',money(e.projection.receipts,true),`${e.sources.monthsLeft} month${e.sources.monthsLeft===1?'':'s'} still to come`)}</div>
    ${warn.length||e.schedule.interest?`<div class="tax-ov-notes">${warn.map(x=>`<p>${icon('alert',13)} ${x.id==='audit'?'Tax audit':'Presumptive limit'}: receipts ${x.level==='crossed'?'are above':'are projected to pass'} ${money(x.limit,true)}.</p>`).join('')}${e.schedule.interest?`<p>${icon('alert',13)} Advance tax is short: about ${money(e.schedule.interest,true)} of interest so far.</p>`:''}</div>`:''}</div>`;
  }
- function leave(){if(busy)return false;if(dirty()&&!confirm('Discard your unsaved tax assumptions?'))return false;draft=null;tab=null;editing=null;invoiceForm=null;remitForm=null;expenseForm=null;assetForm=null;return true;}
+ function leave(){if(busy)return false;if(dirty()&&!confirm('Discard your unsaved tax assumptions?'))return false;draft=null;tab=null;editing=null;invoiceForm=null;remitForm=null;expenseForm=null;assetForm=null;pdfForm=null;return true;}
  return {page,bind,leave,dirty,overview};
 }

@@ -609,3 +609,4 @@ tr.selected td:first-child{box-shadow:inset 3px 0 0 var(--accent-ink)}
 .tax-ov-stat span{font-size:0.6875rem;color:var(--text-2)}.tax-ov-stat b{font-family:Manrope,sans-serif;font-size:1.3125rem;letter-spacing:-.5px;color:var(--text)}.tax-ov-notes{border-top:1px solid var(--line);padding:12px 22px;display:grid;gap:6px;font-size:0.6875rem;color:var(--warn-ink)}.tax-ov-notes p{display:flex;gap:6px;align-items:center}
 @media(max-width:850px){.tax-ov-grid{grid-template-columns:repeat(2,1fr);row-gap:14px}.tax-ov-stat:nth-child(3){border-left:0}}
 .tax-exports .report-line{align-items:center;padding:12px 23px}
+.tax-pay-form > .check{font-size:0.75rem;margin:4px 0 8px}
