@@ -594,6 +594,7 @@ tr.selected td:first-child{box-shadow:inset 3px 0 0 var(--accent-ink)}
 @media(max-width:580px){.tax-invoices .tax-sec{display:none}.tax-invoices table th,.tax-invoices table td{padding:10px 8px}.tax-invoices td:first-child,.tax-invoices th:first-child{padding-left:14px}.tax-invoices .tax-line-actions{flex-wrap:wrap;justify-content:flex-start}}
 .tax-inv-list{display:none}
 @media(max-width:580px){.tax-invoices .table-wrap{display:none}.tax-inv-list{display:block}.tax-inv-item{padding:14px;border-bottom:1px solid var(--border);display:grid;gap:8px;font-size:0.75rem}.tax-inv-top{display:flex;justify-content:space-between;gap:10px;color:var(--text)}.tax-inv-meta{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.tax-inv-item .tax-line-actions{justify-content:flex-start;width:auto}}
+.files-at-rest{display:flex;align-items:flex-start;gap:6px;margin:18px 0 0}.files-at-rest svg{flex:none;margin-top:3px}.files-at-rest b{color:var(--text)}
 /* Needs review: a row filled in from a matching earlier payee, waiting for you to confirm it. */
 .pill.matched{background:var(--accent-soft);color:var(--accent-ink);box-shadow:inset 0 0 0 1px var(--accent-line)}
 :root[data-theme=dark] .pill.matched{background:#12304f;color:#9cd8f5;box-shadow:inset 0 0 0 1px #1c4063}

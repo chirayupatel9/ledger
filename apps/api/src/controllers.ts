@@ -38,6 +38,8 @@ export class LedgerController{
  @Post('files')
  @UseInterceptors(FileInterceptor('file',{storage:memoryStorage(),limits:{fileSize:20*1024*1024,files:1,fields:1,fieldSize:100,parts:2}}))
  async upload(@Req() req:UserRequest,@Body('id') id:string,@UploadedFile() file:Express.Multer.File){await rateLimit('upload:'+req.user.id,30,3600);return this.ledger.upload(req.user.id,id,file);}
+ // Counts of your stored files and how many are encrypted at rest. Declared before files/:id so it is not taken as an id.
+ @Get('files/status') fileStatus(@Req() req:UserRequest){return this.ledger.fileStatus(req.user.id);}
  @Get('files/:id') async download(@Req() req:UserRequest,@Param('id') id:string,@Res() res:Response){
   const file=await this.ledger.download(req.user.id,id);
   res.setHeader('Content-Type',file.mime);res.setHeader('Content-Disposition',`attachment; filename*=UTF-8''${encodeURIComponent(file.name)}`);res.send(file.data);

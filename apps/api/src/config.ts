@@ -1,3 +1,4 @@
+import { parseKey } from './file-crypto.js';
 const required = (key: string) => { const value = process.env[key]; if (!value) throw new Error(`${key} is required`); return value; };
 const origin = required('APP_ORIGIN');
 if (new URL(origin).origin !== origin) throw new Error('APP_ORIGIN must be an origin without a trailing slash');
@@ -14,7 +15,12 @@ const signupEnabled = mailEnabled && signupMode !== 'closed';
 const importAlertEmail = (process.env.IMPORT_ALERT_EMAIL || '').trim();
 if (importAlertEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(importAlertEmail)) throw new Error('IMPORT_ALERT_EMAIL must be an email address');
 if (mailEnabled && !local && (!process.env.SMTP_USER || !process.env.SMTP_PASSWORD)) throw new Error('Configure production SMTP credentials before public deployment');
+// Encrypts stored files at rest (file-crypto.ts). Optional, so a server whose .env predates it still starts; without it
+// new files are stored unencrypted, as before. A malformed key stops startup rather than writing unreadable files.
+const fileKey = parseKey(process.env.LEDGER_FILE_KEY);
+if (!fileKey) console.warn('LEDGER_FILE_KEY is not set: stored files are not encrypted. Run node deploy/file-key.mjs, then encrypt existing files.');
 export const config = {
+  fileKey,
   origin, secret, local, mailEnabled, signupMode, signupEnabled, importAlertEmail, databaseURL: required('DATABASE_URL'),
   port: Number(process.env.PORT || 3001), smtpHost: required('SMTP_HOST'),
   smtpPort: Number(process.env.SMTP_PORT || 587), smtpSecure: process.env.SMTP_SECURE === 'true',
