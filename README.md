@@ -231,6 +231,21 @@ The `backup` service wakes hourly. When the newest dump is older than `BACKUP_IN
 
 Run the live bookkeeping checks with `PLAYWRIGHT_MODULE=/absolute/path/to/playwright/index.mjs node tests/bookkeeping-browser.mjs`.
 
+## Stored files encrypted at rest
+
+Statement originals, bill photos and other stored files are encrypted in PostgreSQL with AES-256-GCM when `LEDGER_FILE_KEY` is set in `.env` (`apps/api/src/file-crypto.ts`). Each file has its own random IV, and its owner and id are authenticated with it, so one row's bytes can't be moved to another. `files.key_id` records which key encrypted a row (empty for files stored before encryption). Database dumps then hold ciphertext; **Your account & data** shows how many of your files are encrypted.
+
+- **Turning it on** (an existing server; new installs get a key from `deploy/setup.mjs`):
+  1. Take a backup: `node deploy/backup.mjs`.
+  2. Add a key: `node deploy/file-key.mjs`. It adds `LEDGER_FILE_KEY` to `.env` only if it is missing, keeps the file at mode 0600 and never prints the key.
+  3. Copy the `LEDGER_FILE_KEY` line from `.env` into your password manager. Don't store it next to `backups/` or on the backup drive.
+  4. Restart: `sudo docker compose up -d`. New uploads are now encrypted.
+  5. Encrypt the files stored before: `sudo docker compose exec -T api node apps/api/dist/apps/api/src/encrypt-files.js` (add `--dry-run` to only count). It works in small batches, checks every file decrypts back to its original bytes before writing it, and can be stopped and run again.
+  6. Check a fresh backup: `node deploy/backup.mjs`, then `node deploy/restore-check.mjs backups/<the new file>`. The check now also decrypts every encrypted file in the restored copy.
+- **Without the key, encrypted files can't be read by anyone**, from the database or any backup. The server refuses to serve them rather than send ciphertext. Keep the key safe and separate.
+- Without `LEDGER_FILE_KEY` the server works as before and logs a warning at startup. A malformed key stops startup.
+- Dumps taken before you encrypted the existing files still contain them unencrypted. They age out under `BACKUP_KEEP` and `BACKUP_DRIVE_KEEP`; nothing deletes them early.
+
 ## Alerts
 
 The `monitor` service checks every `MONITOR_INTERVAL_MINUTES` (default 5) and sends an ntfy push when something fails and when it recovers, with a reminder every 12 hours while it stays failing:

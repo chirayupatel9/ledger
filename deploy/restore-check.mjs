@@ -15,5 +15,10 @@ try{
  const sql=`SELECT json_build_object('users',(SELECT count(*) FROM "user"),'ledgers',(SELECT count(*) FROM ledgers),'transactions',(SELECT coalesce(sum(jsonb_array_length(state->'transactions')),0) FROM ledgers),'files',(SELECT count(*) FROM files),'bytes',(SELECT coalesce(sum(octet_length(data)),0) FROM files),'file_digests',(SELECT coalesce(string_agg(md5(data),',' ORDER BY owner,id),'') FROM files),'ledger_digest',(SELECT md5(coalesce(string_agg(owner||revision::text||state::text,',' ORDER BY owner),'')) FROM ledgers));`;
  const source=run(['psql','-U','ledger','-d','ledger','-Atc',sql]),restored=run(['psql','-U','ledger','-d',database,'-Atc',sql]);
  if(source!==restored)throw Error('Restored contents differ from the live database. If live writes occurred, compare with a quiesced backup.');
- console.log('PASS: backup restored into a separate temporary database; user/ledger/transaction counts, revisions, original bytes and content digests match.');
+ // Encrypted files must also decrypt with the server's key (a one-off migrate container has the key and the superuser
+ // connection). Without this, a backup could pass the digest check yet hold files nobody can read.
+ const verified=spawnSync('sudo',['-n','docker','compose','run','--rm','--no-deps','-T','migrate','node','apps/api/dist/apps/api/src/verify-files.js',database],{cwd:root,encoding:'utf8'});
+ if(verified.status!==0)throw Error((verified.stderr||verified.stdout||'Encrypted files could not be verified.').trim().split('\n').at(-1));
+ console.log(verified.stdout.trim().split('\n').at(-1));
+ console.log('PASS: backup restored into a separate temporary database; user/ledger/transaction counts, revisions, original bytes and content digests match, and encrypted files decrypt.');
 }finally{run(['dropdb','-U','ledger',database]);}

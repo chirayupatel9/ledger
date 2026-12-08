@@ -2,6 +2,8 @@ import { Injectable, HttpException } from '@nestjs/common';
 import { pool, transaction } from './database.js';
 import { validateLedger } from '../../../packages/domain/ledger-validation.js';
 import type { PoolClient } from 'pg';
+import { config } from './config.js';
+import { encryptFile, decryptFile } from './file-crypto.js';
 const shape=(row:any)=>({state:row.state,revision:row.revision,updatedAt:row.updated_at.toISOString()});
 // Files are statement originals and receipt photos (on transactions, or waiting in the receipts inbox).
 const fileIds=(s:any):string[]=>[...(s?.statements||[]).map((x:any)=>x.fileId),...(s?.transactions||[]).flatMap((t:any)=>(t.receipts||[]).map((r:any)=>r.id)),...(s?.receipts||[]).map((r:any)=>r.fileId)].filter(Boolean);
@@ -88,13 +90,23 @@ export class LedgerService{
    const usage=await client.query('SELECT count(*)::int AS count,coalesce(sum(size),0)::bigint AS bytes FROM files WHERE owner=$1',[owner]);
    if(usage.rows[0].count>=2000||Number(usage.rows[0].bytes)+file.size>1024**3)throw new HttpException('Account storage limit reached (1 GiB / 2,000 files).',413);
    const name=file.originalname.replace(/[\r\n\x00-\x1f]/g,'').slice(0,255),mime=({pdf:'application/pdf',csv:'text/csv',tsv:'text/tab-separated-values',xlsx:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',xls:'application/vnd.ms-excel',jpg:'image/jpeg',png:'image/png',webp:'image/webp'} as Record<string,string>)[ext];
-   await client.query('INSERT INTO files(owner,id,name,mime,size,data) VALUES($1,$2,$3,$4,$5,$6)',[owner,id,name,mime,file.size,file.buffer]);
+   // Encrypted at rest when a file key is configured; size stays the original size, so quotas are unchanged.
+   const key=config.fileKey,data=key?encryptFile(key,owner,id,file.buffer):file.buffer;
+   await client.query('INSERT INTO files(owner,id,name,mime,size,data,key_id) VALUES($1,$2,$3,$4,$5,$6,$7)',[owner,id,name,mime,file.size,data,key?.id??null]);
    return {id,name,mime,size:file.size};
   });
  }
  async download(owner:string,id:string){
-  const {rows}=await pool.query('SELECT name,mime,data FROM files WHERE owner=$1 AND id=$2',[owner,id]);
-  if(!rows[0])throw new HttpException('Statement not found.',404);return rows[0];
+  const {rows}=await pool.query('SELECT name,mime,data,key_id FROM files WHERE owner=$1 AND id=$2',[owner,id]);
+  const file=rows[0];if(!file)throw new HttpException('Statement not found.',404);if(!file.key_id)return {name:file.name,mime:file.mime,data:file.data};
+  // Never send ciphertext: without the right key the file can't be read, and the server says so.
+  const key=config.fileKey;if(!key||key.id!==file.key_id)throw new HttpException('Stored files can’t be read: the file key is not configured on the server.',503);
+  try{return {name:file.name,mime:file.mime,data:decryptFile(key,owner,id,file.data)};}catch{throw new HttpException('This stored file can’t be decrypted with the server’s file key.',503);}
+ }
+ // How many of your stored files are encrypted at rest (counts only).
+ async fileStatus(owner:string){
+  const {rows:[r]}=await pool.query('SELECT count(*)::int AS total,count(key_id)::int AS encrypted FROM files WHERE owner=$1',[owner]);
+  return {total:r.total,encrypted:r.encrypted,keyConfigured:!!config.fileKey,cipher:'AES-256-GCM'};
  }
  async activity(owner:string){const {rows}=await pool.query('SELECT id,at,action,detail::text FROM activity WHERE owner=$1 ORDER BY at DESC,id DESC LIMIT 50',[owner]);return {events:rows};}
 }

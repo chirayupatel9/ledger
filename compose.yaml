@@ -14,6 +14,8 @@ x-api: &api
     LEDGER_APP_USER: ${LEDGER_APP_USER:-}
     LEDGER_APP_PASSWORD: ${LEDGER_APP_PASSWORD:-}
     AUTH_SECRET: ${AUTH_SECRET:?Authentication secret required}
+    # Encrypts stored files at rest (apps/api/src/file-crypto.ts). Optional: add one with node deploy/file-key.mjs.
+    LEDGER_FILE_KEY: ${LEDGER_FILE_KEY:-}
     MAIL_DELIVERY_ENABLED: ${MAIL_DELIVERY_ENABLED:-true}
     SIGNUP_ENABLED: ${SIGNUP_ENABLED:-false}
     SIGNUP_MODE: ${SIGNUP_MODE:-}
