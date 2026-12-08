@@ -5,6 +5,7 @@ import {payeeKey} from './learn.js';
 import {paymentMethod} from './insights.js';
 import {taxTagFor} from './tax.js';
 import {rulesFor} from './tax-rules.js';
+import {assetPayments} from './depreciation.js';
 export const businessHeads=[
  {id:'software',label:'Software and cloud services'},{id:'internet',label:'Internet'},{id:'phone',label:'Phone'},
  {id:'home-office',label:'Home office (rent, electricity share)'},{id:'coworking',label:'Co-working'},{id:'professional',label:'Professional fees (CA, legal)'},
@@ -33,7 +34,7 @@ export function suggestBusiness(t,state){
 }
 // Payments in the year you tagged as a business expense (Transactions → tax tag) that have no head and share yet.
 export function businessSuggestions(state,{year}){
- const skip=new Set(state.taxProfile?.notBusiness||[]);
+ const skip=new Set([...(state.taxProfile?.notBusiness||[]),...assetPayments(state)]);
  return (state.transactions||[]).filter(t=>t.amount<0&&inYear(t,year)&&!t.business&&!skip.has(t.id)&&taxTagFor(t)?.id==='business-expense')
   .sort((a,b)=>a.date<b.date?-1:a.date>b.date?1:0).map(t=>({transaction:t,...suggestBusiness(t,state)}));
 }
@@ -45,9 +46,10 @@ export function cashFlags(rows,{year,titleRules=[],accounts=[]}){
  return [...groups.values()].map(ts=>({date:ts[0].date,transactions:ts,amount:ts.reduce((v,t)=>v-t.amount,0)})).filter(g=>g.amount>limit).sort((a,b)=>a.date<b.date?-1:1);
 }
 // The year's business expenses: each payment's allowable share, by head, with cash over the limit left out. Transfer
-// fees from your Receipts tab are added to bank and transfer fees (they are not in your bank as a payment).
+// fees from your Receipts tab are added to bank and transfer fees (they are not in your bank as a payment). A payment
+// that bought an asset is depreciated instead, so it is left out here.
 export function businessExpenses(state,{year,fees=0}){
- const rows=(state.transactions||[]).filter(t=>t.business&&t.amount<0&&inYear(t,year)).sort((a,b)=>a.date<b.date?-1:a.date>b.date?1:0);
+ const assets=assetPayments(state),rows=(state.transactions||[]).filter(t=>t.business&&t.amount<0&&inYear(t,year)&&!assets.has(t.id)).sort((a,b)=>a.date<b.date?-1:a.date>b.date?1:0);
  const flags=cashFlags(rows,{year,titleRules:state.titleRules||[],accounts:state.accounts||[]}),blocked=new Set(flags.flatMap(g=>g.transactions.map(t=>t.id)));
  const heads=new Map();
  for(const t of rows){const h=heads.get(t.business.head)||{id:t.business.head,label:headLabel(t.business.head),paid:0,allowable:0,count:0,gst:0};

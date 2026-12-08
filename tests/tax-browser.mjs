@@ -202,7 +202,33 @@ try{
  await page.getByRole('button',{name:'Not a business expense: GITHUB INC on 10 Jun 2026'}).click();await toast.getByText(/No longer a business expense/).waitFor();
  state=(await get()).state;assert.deepEqual(biz('ex-gh'),[undefined,undefined],'the share and the tag it brought go together');
 
- // 12. Phone: the page fits, the tabs work by touch, and the payments card and Income tab fit.
+ // 12. Assets: ₹50,000 of computers carried in, a ₹1,80,000 laptop paid from the bank on 15 Oct (168 days: half rate)
+ // and a ₹24,000 chair from May. Depreciation ₹20,000 + ₹36,000 + ₹2,400. The laptop's payment, tagged "Business
+ // expense", is never suggested as an expense. Saving the assumptions keeps the opening values.
+ data=await get();data.state.transactions=[...data.state.transactions,debit('ex-mac','2026-10-15','APPLE INDIA MACBOOK PRO',180000,{taxTag:'business-expense',category:'Shopping'})];
+ assert.equal((await context.request.put(base+'/api/ledger',{headers:{Origin:base},data})).status(),200);
+ await page.reload();await page.locator('#tax-view-assets').click();const wdv=page.locator('#tax-wdv-form'),af=page.locator('#tax-asset-form'),dep=page.locator('#tax-depreciation');
+ await dep.getByText('No assets or opening values yet.').waitFor();
+ await wdv.locator('[name="computers"]').fill('50000');await wdv.locator('#tax-wdv-save').click();await toast.getByText('Opening values saved').waitFor();
+ await dep.locator('.report-line.subtotal',{hasText:'₹20,000.00'}).waitFor();
+ await page.locator('#tax-asset-new').click();await af.locator('[name="transactionId"]').selectOption('ex-mac');
+ assert.deepEqual([await af.locator('[name="cost"]').inputValue(),await af.locator('[name="putToUseOn"]').inputValue()],['180000','2026-10-15'],'filled from the payment');
+ await af.locator('[name="name"]').fill('MacBook Pro 14');await af.locator('[name="pct"]').fill('0');await af.locator('#tax-asset-save').click();await toast.getByText(/whole number from 1 to 100/).waitFor();
+ await af.locator('[name="pct"]').fill('100');await af.locator('#tax-asset-save').click();await toast.getByText('MacBook Pro 14: ₹1,80,000.00 in Computers and software').waitFor();
+ await page.locator('#tax-assets tbody tr',{hasText:'MacBook Pro 14'}).getByText('Half rate this year').waitFor();
+ await page.locator('#tax-asset-new').click();await af.locator('[name="name"]').fill('Desk chair');await af.locator('[name="block"]').selectOption('furniture');await af.locator('[name="cost"]').fill('24000');await af.locator('[name="putToUseOn"]').fill('2026-05-10');
+ await af.locator('#tax-asset-save').click();await toast.getByText('Desk chair: ₹24,000.00 in Furniture and fittings').waitFor();
+ assert.match(await metricsText(),/Depreciation this year[\s\S]*?₹58,400[\s\S]*?Closing WDV[\s\S]*?₹1,95,600[\s\S]*?At half rate[\s\S]*?1[\s\S]*?MacBook Pro 14/,'₹2,54,000 in the blocks less ₹58,400');
+ await page.locator('#tax-view-expenses').click();await page.locator('#tax-expenses').waitFor();assert.equal(await page.locator('#tax-exp-found',{hasText:'15 Oct 2026'}).count(),0,'the laptop is not an expense');
+ await page.locator('#tax-view-estimate').click();await field('scenario.expensesPaise').fill('450000');await page.locator('#tax-save').click();await toast.getByText('Tax assumptions saved').waitFor();
+ state=(await get()).state;assert.deepEqual([state.taxProfile.openingWdv,state.taxProfile.scenario.expensesPaise],[{computers:5000000},45000000],'saving the assumptions keeps the opening values');
+ assert.deepEqual(state.assets.map(a=>[a.name,a.block,a.costPaise,a.putToUseOn,a.businessPct,a.transactionId]),[['Desk chair','furniture',2400000,'2026-05-10',100,undefined],['MacBook Pro 14','computers',18000000,'2026-10-15',100,'ex-mac']]);
+ data=await get();const {assets:keptAssets,...olderAssets}=data.state;
+ assert.equal((await context.request.put(base+'/api/ledger',{headers:{Origin:base},data:{state:olderAssets,revision:data.revision,action:'Older tab'}})).status(),200);
+ assert.deepEqual((await get()).state.assets,keptAssets,'an older tab keeps the assets');
+ await page.reload();await page.locator('#tax-view-assets').click();await page.getByRole('button',{name:'Remove Desk chair'}).click();await toast.getByText(/Desk chair removed/).waitFor();
+
+ // 13. Phone: the page fits, the tabs work by touch, and the payments card and Income tab fit.
  const phone=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true,storageState:await context.storageState()}),p=await phone.newPage();
  p.on('pageerror',e=>problems.push('phone pageerror: '+e.message));
  await p.goto(base+'/tax');await p.locator('#tax-results .metrics').waitFor();await p.locator('#tax-tab-old').tap();await p.locator('#tax-tab-old[aria-selected="true"]').waitFor();await p.locator('#tax-payments').scrollIntoViewIfNeeded();
@@ -212,6 +238,7 @@ try{
  await p.locator('#tax-view-receipts').tap();await p.locator('#tax-remits .tax-inv-item').first().waitFor();await p.locator('#tax-remit-new').tap();await p.locator('#tax-remit-form').waitFor();
  assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'Receipts fits a phone');
  await p.locator('#tax-view-expenses').tap();await p.locator('#tax-expenses .tax-inv-item').first().waitFor();assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'Expenses fits a phone');
+ await p.locator('#tax-view-assets').tap();await p.locator('#tax-assets .tax-inv-item').first().waitFor();assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'Assets fits a phone');
  assert.deepEqual(problems,[]);
- console.log('PASS: tax page (nav, empty prompt, handoff case ₹26,10,040, warnings, focus kept, $55 raise from January only, bad number refused, old-regime tab with capped 80C, keyboard tabs, save and reload, tax payments recorded from the bank, dismissed, added with a PAN refused, edited and removed, shortfalls and interest, rate history (assumptions’ rate brought over, same-date rate refused, a later rate changes only its months, removed), invoices (pre-filled rate and due date, used number refused, sent, paid after fees, edited, removed), transfers from abroad (a client payment with its FIRC copy, a PAN refused, own money as a transfer, the rate check, held abroad), business expenses (suggested from tags, changed, accepted, found by search, cash over ₹10,000 flagged, transfer fees, removed), older-tab save keeps all tax data), phone layout, no CSP violations.');
+ console.log('PASS: tax page (nav, empty prompt, handoff case ₹26,10,040, warnings, focus kept, $55 raise from January only, bad number refused, old-regime tab with capped 80C, keyboard tabs, save and reload, tax payments recorded from the bank, dismissed, added with a PAN refused, edited and removed, shortfalls and interest, rate history (assumptions’ rate brought over, same-date rate refused, a later rate changes only its months, removed), invoices (pre-filled rate and due date, used number refused, sent, paid after fees, edited, removed), transfers from abroad (a client payment with its FIRC copy, a PAN refused, own money as a transfer, the rate check, held abroad), business expenses (suggested from tags, changed, accepted, found by search, cash over ₹10,000 flagged, transfer fees, removed), assets (opening WDV, a bank purchase at half rate, a chair, never also an expense, kept by the assumptions and older tabs, removed), older-tab save keeps all tax data), phone layout, no CSP violations.');
 }finally{await browser.close();if(created)await remove().catch(()=>{});}
