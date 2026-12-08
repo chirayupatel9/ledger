@@ -48,7 +48,7 @@ export function createTaxViews({getState,money,esc,icon,save=null,render=()=>{},
   const num=(label,path,value,scale,hint,extra={})=>field(`<span>${label}${hint?` <small class="sub">${hint}</small>`:''}</span>`,input({type:'text',inputmode:'decimal',autocomplete:'off','data-tax':path,'data-scale':scale,value:show(value,scale,4),...extra}));
   const st=getState(),history=st.rates||[],now=rateOn(history,today()),a=yearActuals(st,{year});
   // Recorded receipts move the projection past the months they paid for.
-  const next=a.receipts?.through&&nextMonth(a.receipts.through),after=next&&next>startMonth(s,year,today())?next:null;
+  const next=a.receipts?.through&&nextMonth(a.receipts.through),after=next?(next>first?next:first):null;
   const recorded=(label,text,tab)=>field(label,`<p class="tax-rate-note">${text} ${btn('Open',{type:'button',data:{'tax-view':tab}})}</p>`);
   const rateFields=history.length?field('Hourly rate',`<p class="tax-rate-note">${now?`<b>${rateLabel(now)}</b> today, `:''}from your rate history (${history.length} rate${history.length===1?'':'s'}). ${btn('Edit rates',{type:'button',data:{'tax-view':'income'}})}</p>`)
    :`${num('Hourly rate ($)','scenario.centsPerHour',s.centsPerHour,100,'',{placeholder:'45'})}${num('New rate from a date ($)','scenario.raise.centsPerHour',r.centsPerHour,100,'optional',{placeholder:'55'})}${field('<span>Raise starts <small class="sub">not retroactive</small></span>',input({type:'date','data-tax':'scenario.raise.from',value:plain(r.from),min:`${year}-04-01`,max:`${year+1}-03-31`}))}`;
