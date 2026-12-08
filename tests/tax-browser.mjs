@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import {randomUUID,randomBytes} from 'node:crypto';
 import {spawn} from 'node:child_process';
 import {insightsLedger} from './fixtures/insights-ledger.mjs';
+import {advanceTaxSchedule} from '../packages/domain/income-tax.js';
 const {chromium}=await import(process.env.PLAYWRIGHT_MODULE||'playwright');
 const base=process.env.LEDGER_URL||'https://ledger.chirayupatel.dev';
 const user={name:'Tax QA',email:`bank-qa-${randomUUID()}@example.test`,password:randomBytes(24).toString('base64url')};
@@ -75,7 +76,9 @@ try{
  await form.locator('#tax-pay-save').click();await toast.getByText(/never your PAN/).waitFor();assert.equal(await form.locator('[name="challanRef"]').getAttribute('aria-invalid'),'true');
  await form.locator('[name="challanRef"]').fill('0510308-15092026-00007');await form.locator('#tax-pay-save').click();await toast.getByText(/Recorded ₹6,00,000\.00 paid on/).waitFor();
  await row('15 Sept 2026').getByText('Short ₹3,32,547').waitFor();
- assert.match(await page.locator('.tax-schedule').innerText(),/Deferral interest so far: ₹12,699\b/);
+ // The interest so far depends on which dates have passed (₹12,699 before 15 Dec 2026), so work it out for today in India.
+ const istToday=new Date().toLocaleDateString('en-CA',{timeZone:'Asia/Kolkata'}),interest=advanceTaxSchedule({tax:280566000,year:2026,today:istToday,payments:[{date:'2026-06-10',amount:33000000},{date:'2026-09-15',amount:60000000}]}).interest;
+ assert.match(await page.locator('.tax-schedule').innerText(),new RegExp(`Deferral interest so far: ₹${(Math.round(interest/100)).toLocaleString('en-IN')}\\b`));
  await payments.locator('.report-line',{hasText:'challan 0510308-15092026-00007'}).getByRole('button',{name:'Edit'}).click();
  await form.locator('[name="amount"]').fill('700000');await form.locator('#tax-pay-save').click();await toast.getByText('Payment updated').waitFor();
  await row('15 Sept 2026').getByText('Short ₹2,32,547').waitFor();
