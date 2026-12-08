@@ -39,6 +39,12 @@ test('the invoice reads back as text: letterhead, client, dates, hours × rate, 
  assert.ok(!plain.includes('GSTIN')&&!plain.includes('LUT'),'no GSTIN or LUT wording unless given');
  assert.ok(plain.includes('Professional services, October 2026'));assert.ok(plain.includes('Paid 24 Nov 2026: $9,477.50 received'));
  assert.equal(invoiceFileName({number:'INV/2026/7'}),'invoice-INV-2026-7.pdf');
+ // A 2,000-character description and a long name still leave the total, the terms and the LUT wording on the page.
+ const long=latin(invoicePdf({...invoice,services:'Model training and evaluation for the release. '.repeat(42)},{profile:{...profile,fromName:'Venkataramanan Subramaniam Consulting Services Private'}}));
+ const ys=[...long.matchAll(/ ([\d.-]+) Td \(([^)]*)\) Tj/g)].map(m=>[Number(m[1]),m[2]]);
+ assert.ok(ys.every(([y])=>y>=40),'nothing below the footer');for(const t of ['Total due','LUT ARN: AD290426000123X','Payment as per the Independent Contractor Agreement.'])assert.ok(ys.some(([,x])=>x===t),t);
+ assert.ok(ys.some(([,x])=>x.endsWith('\x85')),'the description is cut short with an ellipsis');
+ assert.deepEqual(ys.slice(0,3).map(([y,x])=>[y,x.slice(0,8)]).filter(([,x])=>x==='INVOICE'),[[782,'INVOICE']],'INVOICE stays level with the first line of the name');
  assert.ok(gstinPattern.test('29ABCDE1234F1Z5'));assert.ok(!gstinPattern.test('29ABCDE1234F1X5'));
 });
 

@@ -178,7 +178,7 @@ export function createTaxViews({getState,money,esc,icon,save=null,render=()=>{},
  }
  function invoicesCard(year){
   const st=getState(),sum=invoiceSummary(st.invoices,{year,today:today()}),list=(st.invoices||[]).filter(v=>v.period>=`${year}-04`&&v.period<=`${year+1}-03`).sort((a,b)=>a.period<b.period?1:a.period>b.period?-1:0);
-  const actions=v=>`<span class="tax-line-actions">${v.status==='draft'?btn('Mark sent',{data:{'inv-sent':v.id}}):v.status==='sent'?btn('Mark paid',{data:{'inv-paid':v.id}}):''}${v.pdfFileId?`<a class="btn" href="/api/files/${encodeURIComponent(v.pdfFileId)}" download aria-label="Stored PDF of invoice ${esc(v.number)}">${icon('download',12)} Sent PDF</a>`:btn(`${icon('download',12)} PDF`,{data:{'inv-pdf':v.id},attrs:{'aria-label':`PDF of invoice ${v.number}`}})}${btn('Edit',{data:{'inv-edit':v.id}})}${btn(icon('trash',13),{data:{'inv-remove':v.id},attrs:{'aria-label':`Remove invoice ${v.number}`}})}</span>`;
+  const actions=v=>`<span class="tax-line-actions">${v.status==='draft'?btn('Mark sent',{data:{'inv-sent':v.id}}):v.status==='sent'?btn('Mark paid',{data:{'inv-paid':v.id}}):''}${v.pdfFileId?`<a class="btn" href="/api/files/${encodeURIComponent(v.pdfFileId)}" download aria-label="Stored PDF of invoice ${esc(v.number)}">${icon('download',12)} Sent PDF</a>`:''}${btn(`${icon('download',12)} PDF`,{data:{'inv-pdf':v.id},attrs:{'aria-label':`PDF of invoice ${v.number}`}})}${btn('Edit',{data:{'inv-edit':v.id}})}${btn(icon('trash',13),{data:{'inv-remove':v.id},attrs:{'aria-label':`Remove invoice ${v.number}`}})}</span>`;
   const rows=list.map(v=>`<tr><td>${monthName(v.period)}</td><td>${esc(v.number)}</td><td class="amount tax-sec">${hoursLabel(v.hours)}</td><td class="amount tax-sec">${rateLabel(v.centsPerHour)}</td><td class="amount">${usd(v.amountCents)}</td><td>${invoiceStatus(v)}</td><td class="tax-sec">${fmtDate(v.dueOn)}</td><td>${actions(v)}</td></tr>`).join('');
   // On a phone each invoice is a short stack instead of a table row (shown or hidden by the stylesheet).
   const items=list.map(v=>`<div class="tax-inv-item"><div class="tax-inv-top"><span><b>${monthName(v.period)}</b> <small class="sub">${esc(v.number)}</small></span><b>${usd(v.amountCents)}</b></div><div class="tax-inv-meta">${invoiceStatus(v)}<small class="sub">${hoursLabel(v.hours)} h at ${rateLabel(v.centsPerHour)} · due ${fmtDate(v.dueOn)}</small></div>${actions(v)}</div>`).join('');
@@ -205,7 +205,7 @@ export function createTaxViews({getState,money,esc,icon,save=null,render=()=>{},
    ${area('fromAddress','Your address',p.fromAddress)}${area('clientAddress','Client’s billing address',p.clientAddress)}
    ${field('<span>LUT ARN <small class="sub">optional; adds the export wording</small></span>',input({type:'text',name:'lutArn',maxlength:40,autocomplete:'off',value:p.lutArn||''}))}
    ${field('<span>GSTIN <small class="sub">optional; printed on this PDF only, never saved</small></span>',input({type:'text',name:'gstin',maxlength:15,autocomplete:'off',spellcheck:'false'}))}</div>
-   ${keep?`<label class="check tax-check"><input type="checkbox" name="keep" checked> Keep a copy with the invoice, as sent (stored encrypted)</label>`:''}
+   ${keep?`<label class="check tax-check"><input type="checkbox" name="keep"${v.pdfFileId?'':' checked'}> ${v.pdfFileId?'Replace the copy kept with the invoice with this one':'Keep a copy with the invoice, as sent (stored encrypted)'}</label>`:''}
    <p class="sub">No bank details are printed: payment follows your contract. Your letterhead and the client’s are kept for next time.</p>
    <div class="tax-actions">${btn(`${icon('download',13)} Download PDF`,{variant:'primary',type:'submit',id:'tax-pdf-save'})}${btn('Cancel',{type:'button',id:'tax-pdf-cancel'})}</div></form>`;
  }
@@ -445,7 +445,9 @@ export function createTaxViews({getState,money,esc,icon,save=null,render=()=>{},
     if(gstin&&!gstinPattern.test(gstin))return refuse(pdf,'gstin','A GSTIN is 15 characters, like 29ABCDE1234F1Z5. Leave it empty to leave it off.');
     const invoicing={};for(const k of ['fromName','fromAddress','clientName','clientAddress','lutArn']){const t=String(d[k]||'').trim();if(/[A-Z]{5}[0-9]{4}[A-Z]/i.test(t))return refuse(pdf,k,'Keep PAN and GSTIN out of these: type the GSTIN in its own field.');if(t)invoicing[k]=t;}
     const bytes=invoicePdf(v,{profile:invoicing,gstin}),name=invoiceFileName(v);download?.(bytes,name,'application/pdf');
-    let fileId;if(d.keep){busy=true;try{fileId=crypto.randomUUID();const body=new FormData();body.append('file',new File([bytes],name,{type:'application/pdf'}));body.append('id',fileId);await api('/api/files',{method:'POST',body});}
+    // A copy uploaded for a save that then failed is reused when the PDF is the same, so a retry stores nothing twice.
+    const same=pdfForm.uploaded&&pdfForm.uploaded.bytes.length===bytes.length&&pdfForm.uploaded.bytes.every((b,i)=>b===bytes[i]);
+    let fileId;if(d.keep){busy=true;try{fileId=same?pdfForm.uploaded.id:crypto.randomUUID();const body=new FormData();body.append('file',new File([bytes],name,{type:'application/pdf'}));body.append('id',fileId);await api('/api/files',{method:'POST',body});pdfForm.uploaded={id:fileId,bytes};}
      catch(err){fileId=undefined;toast(err.message||'The copy could not be stored.');}finally{busy=false;}}
     store(s=>{const t=s.taxProfile||{};s.taxProfile={...t};if(Object.keys(invoicing).length)s.taxProfile.invoicing=invoicing;else delete s.taxProfile.invoicing;if(fileId)s.invoices=s.invoices.map(x=>x.id===v.id?{...x,pdfFileId:fileId}:x);},
      fileId?'Invoice PDF kept':'Invoice details saved',fileId?`${name} downloaded; a copy is kept with the invoice`:`${name} downloaded`);};
