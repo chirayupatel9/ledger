@@ -610,3 +610,8 @@ tr.selected td:first-child{box-shadow:inset 3px 0 0 var(--accent-ink)}
 @media(max-width:850px){.tax-ov-grid{grid-template-columns:repeat(2,1fr);row-gap:14px}.tax-ov-stat:nth-child(3){border-left:0}}
 .tax-exports .report-line{align-items:center;padding:12px 23px}
 .tax-pay-form > .check{font-size:0.75rem;margin:4px 0 8px}
+/* Old or new regime: the verdict and both columns. */
+.tax-verdict{margin:16px 22px;padding:15px 19px;border:1px solid var(--accent-line);border-radius:9px;background:var(--accent-soft);color:var(--accent-ink);display:flex;align-items:center;gap:13px}.tax-verdict b{display:block;font-size:0.8125rem;margin-bottom:4px}.tax-verdict p{font-size:0.6875rem}.tax-verdict svg{flex:none}.tax-verdict.even{background:var(--surface-3);border-color:var(--line);color:var(--text-2)}
+:root[data-theme=dark] .tax-verdict{background:#0f2a47;border-color:#1f4a75;color:#cfe5fb}:root[data-theme=dark] .tax-verdict.even{background:var(--surface-3);color:var(--text-2)}
+.tax-compare-card tr.tax-compare-total td{background:var(--surface-3)}.tax-found-deductions{border-top:1px solid var(--line);display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+@media(max-width:580px){.tax-verdict{margin:14px}.tax-compare-card th,.tax-compare-card td{padding:10px 10px}.tax-compare-card td:first-child,.tax-compare-card th:first-child{padding-left:14px;white-space:normal}}

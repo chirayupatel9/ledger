@@ -1,4 +1,4 @@
-import {taxEstimate,profileYear,startMonth,taxYearOf,yearPayments,paymentSuggestions,yearActuals} from './tax-profile.js';
+import {taxEstimate,profileYear,startMonth,taxYearOf,yearPayments,paymentSuggestions,yearActuals,deductionSuggestions,breakEven} from './tax-profile.js';
 import {transactionLabel} from './transaction-labels.js';
 import {rulesFor} from './tax-rules.js';
 import {rateOn} from './income-tax.js';
@@ -109,6 +109,21 @@ export function createTaxViews({getState,money,esc,icon,save=null,render=()=>{},
    <div class="tax-panel" id="tax-panel" role="tabpanel" aria-labelledby="tax-tab-${current}">${current==='old'?deductionInputs(p,e.year):''}<div id="tax-lines">${computation(e,current)}</div>
    ${current!==e.regime?`<div class="tax-actions">${btn(`File under the ${current} regime`,{data:{'tax-file':current}})}</div>`:''}</div></div>`;
  }
+ // Old or new: both computations side by side, which costs less, how much more in deductions the old regime would need,
+ // and the deductions your tagged payments point to (copied into the Old regime tab on request, then saved with Save).
+ function compareCard(e,p){
+  const n=e.regimes.new,o=e.regimes.old,rows=[['Taxable income','taxableIncome'],['Tax on slabs','slabTax'],['Rebate','rebate',true],['Surcharge','surcharge'],['Marginal relief','surchargeRelief',true],['Health and education cess','cess']];
+  const cell=(t,k,minus)=>t[k]?`${minus?'−':''}${money(t[k])}`:'—',diff=Math.abs(o.total-n.total),cheaper=o.total<n.total?'old':o.total>n.total?'new':null;
+  const need=cheaper==='new'?breakEven({income:n.taxableIncome,deductions:p.oldRegime||{},year:e.year}):0,found=deductionSuggestions(getState(),{year:e.year}),caps=rulesFor(e.year).regimes.old.deductions;
+  // Only ever raises a deduction: an amount you typed that is already higher is kept.
+  const foundList=Object.entries(found).filter(([,v])=>v>0),more=foundList.filter(([k,v])=>v>((p.oldRegime||{})[k]||0));
+  return `<div class="card tax-compare-card" id="tax-compare"><div class="card-head"><div><h2>Old or new regime</h2><p class="sub">The same profit under each regime. You choose one when you file; the comparison is an estimate.</p></div></div>
+   <div class="tax-verdict ${cheaper?'':'even'}" role="status">${icon(cheaper?'check':'alert',18)}<div><b>${cheaper?`The ${cheaper} regime costs ${money(diff,true)} less.`:'Both regimes come to the same tax.'}</b><p>${cheaper==='new'?need===null?'No amount of old-regime deductions would make it cheaper.':`The old regime would need about ${money(need,true)} more in deductions to match it.`:cheaper==='old'?`With ${money(o.allowed,true)} of deductions it is cheaper. You file under the ${e.regime} regime.`:''}</p></div></div>
+   <div class="table-wrap"><table><thead><tr><th></th><th class="amount">New regime${e.regime==='new'?' <span class="pill ok">You file</span>':''}</th><th class="amount">Old regime${e.regime==='old'?' <span class="pill ok">You file</span>':''}</th></tr></thead><tbody>
+    ${o.deductions.length?`<tr><td>Deductions</td><td class="amount">—</td><td class="amount">−${money(o.allowed)}</td></tr>`:''}${rows.map(([label,k,minus])=>`<tr><td>${label}</td><td class="amount">${cell(n,k,minus)}</td><td class="amount">${cell(o,k,minus)}</td></tr>`).join('')}
+    <tr class="tax-compare-total"><td><b>Total tax</b></td><td class="amount"><b>${money(n.total)}</b></td><td class="amount"><b>${money(o.total)}</b></td></tr><tr><td>Of taxable income</td><td class="amount">${n.effectivePercent.toLocaleString('en-IN')}%</td><td class="amount">${o.effectivePercent.toLocaleString('en-IN')}%</td></tr></tbody></table></div>
+   ${foundList.length?`<div class="settings-body tax-found-deductions"><p class="sub">Your tagged payments this year point to ${foundList.map(([k,v])=>`${esc(caps[k].label)} ${money(v,true)}${caps[k].limit&&v>caps[k].limit*100?` (capped at ${money(caps[k].limit*100,true)})`:''}`).join(', ')}.</p>${more.length?btn('Use these in the Old regime tab',{id:'tax-use-deductions',type:'button'}):'<p class="sub">The Old regime tab already has at least these.</p>'}</div>`:''}</div>`;
+ }
  function scheduleCard(e){
   const s=e.schedule,days=n=>`${n} day${n===1?'':'s'}`;
   const status=i=>i.status==='short'?`<span class="tax-short">${icon('alert',12)} Short ${money(i.shortfall,true)}</span>`:i.status==='paid'?`<span class="tax-paid">${icon('check',12)} Paid</span>`
@@ -145,7 +160,7 @@ export function createTaxViews({getState,money,esc,icon,save=null,render=()=>{},
   const p=profile(),e=estimate(p);
   if(e.year===null)return `<div class="card"><p class="insight">There are no tax rules for ${taxYearOf(today())}–${String(taxYearOf(today())+1).slice(-2)} yet.</p></div>`;
   if(!e.ready)return `<div class="card tax-empty"><p class="insight">Enter your ${e.missing.join(', ')} to see the year’s estimate.</p></div>`;
-  return `<div id="tax-warnings">${warnings(e)}</div>${metrics(e)}${regimeCard(e,p)}${scheduleCard(e)}`;
+  return `<div id="tax-warnings">${warnings(e)}</div>${metrics(e)}${regimeCard(e,p)}${compareCard(e,p)}${scheduleCard(e)}`;
  }
  // The month-by-month table sits below the payments card, so payments stay next to the dates they count towards.
  function monthsBlock(){const e=estimate(profile());return e.ready?monthsCard(e):'';}
@@ -356,6 +371,8 @@ export function createTaxViews({getState,money,esc,icon,save=null,render=()=>{},
   tabs.forEach((el,i)=>{el.onclick=()=>{tab=el.dataset.taxTab;refresh();$(`#tax-tab-${tab}`)?.focus();};
    el.onkeydown=e=>{if(!['ArrowLeft','ArrowRight','Home','End'].includes(e.key))return;e.preventDefault();const j=e.key==='Home'?0:e.key==='End'?tabs.length-1:(i+(e.key==='ArrowRight'?1:-1)+tabs.length)%tabs.length;tab=tabs[j].dataset.taxTab;refresh();$(`#tax-tab-${tab}`)?.focus();};});
   r.querySelectorAll('[data-tax-file]').forEach(el=>el.onclick=()=>{set('regime',el.dataset.taxFile);refresh();});
+  // Copies the tagged amounts into the old-regime deductions (unsaved until Save) and shows that tab.
+  r.querySelector('#tax-use-deductions')?.addEventListener('click',()=>{const year=profileYear(profile(),today()),found=deductionSuggestions(getState(),{year}),now=profile().oldRegime||{};for(const [k,v] of Object.entries(found))if(v>(now[k]||0))set('oldRegime.'+k,v);tab='old';refresh();$('#tax-tab-old')?.focus();toast('Deductions copied to the Old regime tab. Save to keep them.');});
  }
  async function submit(e){
   e?.preventDefault();if(!dirty()||busy||!save)return;busy=true;
