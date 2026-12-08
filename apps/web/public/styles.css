@@ -578,6 +578,13 @@ tr.selected td:first-child{box-shadow:inset 3px 0 0 var(--accent-ink)}
 .tax-months summary{width:auto;margin:0;padding:18px 22px;align-items:baseline}
 .tax-empty .insight{text-align:center}
 @media(max-width:580px){.tax-tabs{padding:12px 10px 0}.tax-tabs button{padding:10px 8px;font-size:0.75rem}.tax-tabs .pill{display:none}.tax-assumptions .form-grid,.tax-deductions .form-grid{grid-template-columns:1fr 1fr}.tax-page .report-line{gap:10px}.tax-schedule table td,.tax-months table td{padding:10px 12px}}
+/* Tax payments: recorded and suggested payments with their actions; shortfall and paid marks carry an icon and a word. */
+.tax-line-actions{display:inline-flex;align-items:center;gap:10px;flex-wrap:wrap;justify-content:flex-end}.tax-line-actions .btn{padding:6px 10px;font-size:0.6875rem}
+.tax-found{background:var(--info-soft)}.tax-pay-form{border-top:1px solid var(--border)}.tax-pay-form h3{margin-top:0}.tax-pay-form .field{margin:0}.tax-pay-form .form-grid{grid-template-columns:repeat(auto-fill,minmax(200px,1fr));max-width:none}
+.tax-short{color:var(--danger-ink);font-weight:600;display:inline-flex;align-items:center;gap:5px}.tax-paid{color:var(--accent-ink);display:inline-flex;align-items:center;gap:5px}
+.tax-payments .report-label{padding:16px 23px 6px}
+@media(max-width:580px){.tax-page .report-line{flex-wrap:wrap}.tax-line-actions{width:100%;justify-content:flex-start}.tax-pay-form .form-grid{grid-template-columns:1fr 1fr}}
+@media(max-width:580px){.tax-schedule .tax-share{display:none}.tax-schedule table th,.tax-schedule table td{padding:10px 8px}.tax-schedule th:first-child,.tax-schedule td:first-child{padding-left:14px}.tax-schedule .tax-status{white-space:normal;min-width:88px}}
 .files-at-rest{display:flex;align-items:flex-start;gap:6px;margin:18px 0 0}.files-at-rest svg{flex:none;margin-top:3px}.files-at-rest b{color:var(--text)}
 /* Needs review: a row filled in from a matching earlier payee, waiting for you to confirm it. */
 .pill.matched{background:var(--accent-soft);color:var(--accent-ink);box-shadow:inset 0 0 0 1px var(--accent-line)}

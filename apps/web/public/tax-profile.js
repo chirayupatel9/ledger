@@ -3,6 +3,7 @@
 // and today is passed in. Every figure is an estimate, not tax advice.
 import {project,compareRegimes,advanceTaxSchedule} from './income-tax.js';
 import {taxRules} from './tax-rules.js';
+import {taxTagFor} from './tax.js';
 
 // The tax year a date falls in, by the year it starts (1 April).
 export const taxYearOf=date=>Number(date.slice(0,4))-(date.slice(5,7)<'04'?1:0);
@@ -19,7 +20,10 @@ export function startMonth(scenario,year,today){
  return scenario?.fromMonth||(now>=first&&now<=last?now:first);
 }
 
-export function taxEstimate(profile,{today}){
+// Recorded payments in the tax year, oldest first. Only advance tax counts towards the instalments.
+export const yearPayments=(payments,year)=>(payments||[]).filter(p=>p.paidOn>=`${year}-04-01`&&p.paidOn<=`${year+1}-03-31`).sort((a,b)=>a.paidOn<b.paidOn?-1:a.paidOn>b.paidOn?1:0);
+
+export function taxEstimate(profile,{today,payments=[]}){
  const p=profile||{},year=profileYear(p,today);if(year===null)return {ready:false,year:null,missing:[]};
  const s=p.scenario||{},missing=[['hoursPerMonth','hours a month'],['centsPerHour','hourly rate'],['rateE4','exchange rate']].filter(([k])=>!s[k]).map(([,label])=>label);
  if(missing.length)return {ready:false,year,missing};
@@ -29,5 +33,14 @@ export function taxEstimate(profile,{today}){
  // Presumptive taxation is not available above its limits: say why and use actual profit instead.
  if(!projection.profit.eligible){fallback=projection.profit.reason;projection=project({...base,method:'actual'});}
  const regimes=compareRegimes({income:projection.profit.profit,deductions:p.oldRegime||{},year}),tax=regimes[regime].total;
- return {ready:true,year,method:fallback?'actual':method,fallback,regime,projection,regimes,tax,schedule:advanceTaxSchedule({tax,today,year}),thresholds:projection.thresholds};
+ return {ready:true,year,method:fallback?'actual':method,fallback,regime,projection,regimes,tax,schedule:advanceTaxSchedule({tax,today,year,payments:yearPayments(payments,year).filter(x=>x.kind==='advance').map(x=>({date:x.paidOn,amount:x.amountPaise}))}),thresholds:projection.thresholds};
+}
+
+// Income tax paid from your bank this year that is not recorded yet: debits tagged (or suggested as) tax paid, not
+// linked to a payment and not marked "Not this". Self-assessment when the narration says so, else advance tax.
+export function paymentSuggestions(state,{year}){
+ const linked=new Set((state.taxPayments||[]).map(p=>p.transactionId).filter(Boolean)),skip=new Set(state.taxProfile?.notPayments||[]);
+ return (state.transactions||[]).filter(t=>t.amount<0&&t.date>=`${year}-04-01`&&t.date<=`${year+1}-03-31`&&!linked.has(t.id)&&!skip.has(t.id)&&taxTagFor(t)?.id==='tax-paid')
+  .sort((a,b)=>a.date<b.date?-1:a.date>b.date?1:0)
+  .map(t=>({transaction:t,paidOn:t.date,amountPaise:-t.amount,kind:/self[- ]?assess/i.test(t.description)?'self-assessment':'advance'}));
 }
