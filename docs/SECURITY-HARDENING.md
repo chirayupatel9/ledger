@@ -25,6 +25,9 @@ These are GitHub or physical actions; there is nothing to change in the code.
    GPG encryption was added; deleted blocks are usually recoverable. Copy the `.gpg` files off, then wipe free space
    (or reformat, ideally onto LUKS).
 5. **Take down the stale hosted copy** of the app (an old ChatGPT Sites deployment). It is unmaintained and public.
+6. **Encrypt stored files at rest.** Statement originals hold full account numbers. Add a key with
+   `node deploy/file-key.mjs`, store a copy of the `LEDGER_FILE_KEY` line in your password manager, restart, then run
+   the encrypt command (README, "Stored files encrypted at rest"). Losing the key makes encrypted files unreadable.
 
 ## 2. Apply and test on the server (not auto-deployed)
 
