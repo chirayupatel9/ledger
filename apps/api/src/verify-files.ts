@@ -17,8 +17,10 @@ try {
   const { rows } = await client.query('SELECT owner,id,key_id,data FROM files WHERE key_id IS NOT NULL');
   for (const row of rows) {
     if (row.key_id !== key!.id) throw new Error(`A file was encrypted with key "${row.key_id}", but the server's key is "${key!.id}".`);
-    decryptFile(key!, row.owner, row.id, row.data); ok++;
+    // Only a failed decryption is an integrity failure; connection errors keep their own message.
+    try { decryptFile(key!, row.owner, row.id, row.data); } catch { throw new Error('An encrypted file failed its integrity check.'); }
+    ok++;
   }
   console.log(`Encrypted files: ${ok} of ${count.encrypted} decrypt with the server's key; ${count.total - count.encrypted} stored unencrypted.`);
-} catch (error) { console.error((error as Error).message.includes('auth') ? 'An encrypted file failed its integrity check.' : (error as Error).message); process.exitCode = 1; }
+} catch (error) { console.error((error as Error).message); process.exitCode = 1; }
 finally { await client.end().catch(() => {}); }
