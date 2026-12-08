@@ -28,6 +28,8 @@ test('a draft takes the rate in force on the 1st of its month, never a later one
  assert.equal(invoiceDraft(state([rate('r1','2026-04-01',45),rate('r2','2027-01-15',55)]),{period:'2027-01',today:'2027-02-03'}).centsPerHour,4500,'a raise from 15 Jan starts with February');
  const early=invoiceDraft(state([rate('r1','2026-04-01',45)]),{period:'2026-12',today:'2026-12-08'});
  assert.deepEqual([early.issuedOn,early.dueOn],['2026-12-08','2027-01-07'],'issued today when the month has not ended; due 30 days later');
+ const future=invoiceDraft(state([rate('r1','2026-04-01',45)]),{period:'2027-01',today:'2026-12-08'});
+ assert.deepEqual([future.issuedOn,future.dueOn],['2027-01-31','2027-03-02'],'a month not yet started is issued at its end, never before it');
  assert.equal(invoiceDraft({taxProfile:{scenario:{...scenario,centsPerHour:4500,raise:{centsPerHour:5500,from:'2027-01-01'}}}},{period:'2027-02',today:'2027-03-01'}).centsPerHour,5500,'without a history, the assumptions’ raise is used');
 });
 
@@ -46,6 +48,8 @@ test('the estimate uses your rate history over the assumptions’ rate',()=>{
  assert.equal(taxEstimate(p,{today:'2026-12-08',rates:[]}).projection.months[0].centsPerHour,4000,'no history: the assumptions’ rate');
  assert.deepEqual(taxEstimate({year:2026,scenario:{hoursPerMonth:20000,rateE4:950000}},{today:'2026-12-08',rates:[rate('r1','2026-04-01',45)]}).ready,true,'a history is enough without an assumptions’ rate');
  assert.deepEqual(effectiveRates({rates:[],taxProfile:{scenario:{centsPerHour:4500}}}),[{effectiveFrom:'0000-01-01',centsPerHour:4500}]);
+ const late=taxEstimate({year:2026,scenario:{fromMonth:'2026-05',hoursPerMonth:20000,rateE4:950000}},{today:'2026-12-08',rates:[rate('r2','2027-01-01',55)]});
+ assert.deepEqual([late.ready,late.missing],[false,['hourly rate for May 2026']],'a history that starts after the first projected month asks for an earlier rate instead of failing');
 });
 
 const ledger=extra=>({schemaVersion:2,accounts:[],transactions:[],statements:[],rules:[],...extra});
