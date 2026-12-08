@@ -40,12 +40,14 @@ export function yearActuals(state,{year}){
 
 // rates: your rate history (state.rates). Without one, the rate and raise in the assumptions are used.
 // actuals (yearActuals): when present, receipts recorded so far replace "received so far" and the projection starts
-// after the last month they paid for; recorded expenses plus the typed yearly figure for the months still to come
+// right after the last month they paid for (the typed start month goes with the typed receipts); recorded expenses plus the typed yearly figure for the months still to come
 // replace the typed figure; the assets' depreciation replaces the typed one.
 export function taxEstimate(profile,{today,payments=[],rates=[],actuals=null}){
  const p=profile||{},year=profileYear(p,today);if(year===null)return {ready:false,year:null,missing:[]};
  const s=p.scenario||{},history=rates?.length?rates:scenarioRates(s),method=p.method||'actual',regime=p.regime||'new',last=`${year+1}-03`,a=actuals||{};
- let fromMonth=startMonth(s,year,today);if(a.receipts?.through&&shiftMonth(a.receipts.through,1)>fromMonth)fromMonth=shiftMonth(a.receipts.through,1);
+ // Recorded receipts replace the typed ones, and with them the month the typed figure ran to: the projection starts
+ // right after the last month they paid for (April if that was last year's work).
+ let fromMonth=a.receipts?.through?(shiftMonth(a.receipts.through,1)>`${year}-04`?shiftMonth(a.receipts.through,1):`${year}-04`):startMonth(s,year,today);
  // Every month already paid for: nothing left to project (March is projected at no hours).
  const done=fromMonth>last;if(done)fromMonth=last;
  // Every projected month needs a rate: a history that starts later than the first one is asked to start earlier.

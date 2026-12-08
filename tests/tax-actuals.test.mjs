@@ -33,7 +33,7 @@ test('recorded figures replace the typed ones, and the projection covers the res
  assert.equal(e.tax,r(2630110),'slabs ₹22,99,050, 10% surcharge, 4% cess, to ₹10');
  assert.deepEqual(e.sources,{receipts:'recorded',expenses:'recorded',depreciation:'recorded',monthsLeft:9});
  const later=taxEstimate({...profile,scenario:{...profile.scenario,fromMonth:'2026-09'}},{today:'2026-12-08',actuals:yearActuals(state,{year:2026})});
- assert.equal(later.projection.months[0].month,'2026-09','a later month you chose is kept');
+ assert.equal(later.projection.months[0].month,'2026-07','the typed start month goes with the typed receipts: recorded ones start the projection');
  const all=taxEstimate(profile,{today:'2027-03-20',actuals:{receipts:{amount:r(9000000),count:11,through:'2027-03'},expenses:null,depreciation:null}});
  assert.deepEqual([all.projection.projectedReceipts,all.sources.monthsLeft,all.projection.receipts],[0,0,r(9000000)],'every month paid for: nothing projected');
 });

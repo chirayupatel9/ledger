@@ -40,9 +40,9 @@ export function businessSuggestions(state,{year}){
 }
 // Cash paid to one payee on one day above the limit (₹10,000) is not allowed as an expense under section 40A(3) of the
 // 1961 Act (its 2025-Act number is not confirmed). Flags each such group; its payments count as nil.
-export function cashFlags(rows,{year,titleRules=[]}){
+export function cashFlags(rows,{year,titleRules=[],accounts=[]}){
  const limit=rulesFor(year).cashLimitPerPayeePerDay*100,groups=new Map();
- for(const t of rows)if(t.business?.method==='cash'){const k=`${t.date}|${payeeKey(t,titleRules)||t.description}`;groups.set(k,[...(groups.get(k)||[]),t]);}
+ for(const t of rows)if(t.business&&methodOf(t,accounts)==='cash'){const k=`${t.date}|${payeeKey(t,titleRules)||t.description}`;groups.set(k,[...(groups.get(k)||[]),t]);}
  return [...groups.values()].map(ts=>({date:ts[0].date,transactions:ts,amount:ts.reduce((v,t)=>v-t.amount,0)})).filter(g=>g.amount>limit).sort((a,b)=>a.date<b.date?-1:1);
 }
 // The year's business expenses: each payment's allowable share, by head, with cash over the limit left out. Transfer
@@ -50,7 +50,7 @@ export function cashFlags(rows,{year,titleRules=[]}){
 // that bought an asset is depreciated instead, so it is left out here.
 export function businessExpenses(state,{year,fees=0}){
  const assets=assetPayments(state),rows=(state.transactions||[]).filter(t=>t.business&&t.amount<0&&inYear(t,year)&&!assets.has(t.id)).sort((a,b)=>a.date<b.date?-1:a.date>b.date?1:0);
- const flags=cashFlags(rows,{year,titleRules:state.titleRules||[]}),blocked=new Set(flags.flatMap(g=>g.transactions.map(t=>t.id)));
+ const flags=cashFlags(rows,{year,titleRules:state.titleRules||[],accounts:state.accounts||[]}),blocked=new Set(flags.flatMap(g=>g.transactions.map(t=>t.id)));
  const heads=new Map();
  for(const t of rows){const h=heads.get(t.business.head)||{id:t.business.head,label:headLabel(t.business.head),paid:0,allowable:0,count:0,gst:0};
   h.paid-=t.amount;h.count++;if(!blocked.has(t.id))h.allowable+=allowable(t);if(t.business.gst)h.gst++;heads.set(h.id,h);}
