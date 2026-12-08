@@ -1,4 +1,6 @@
 export const accountTypes=['Savings','Current','Credit card','Loan','Wallet','Investment','Other'];
+// Investment accounts (mutual funds) hold units, not cash, so their statements have no opening or closing balance.
+export const isInvestment=account=>account?.type==='Investment';
 export const accountKey=name=>String(name||'').trim().replace(/\s+/g,' ').toLowerCase();
 function legacyId(name){let a=2166136261,b=5381;for(const c of name){a=Math.imul(a^c.codePointAt(0),16777619);b=Math.imul(b,33)^c.codePointAt(0);}return `legacy-${(a>>>0).toString(16)}-${(b>>>0).toString(16)}`;}
 // Upgrade only records without an account ID. Unknown explicit IDs remain invalid.

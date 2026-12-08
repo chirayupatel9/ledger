@@ -61,6 +61,26 @@ test('statements without confirmed periods only report long gaps',()=>{
  const state={statements:[{id:'s1',accountId:'a'},{id:'s2',accountId:'a'},{id:'s3',accountId:'a'}],transactions:[tx('1','s1','2026-04-03'),tx('2','s1','2026-04-28'),tx('3','s2','2026-05-02'),tx('4','s2','2026-05-29'),tx('5','s3','2026-07-02')]};
  const b=accountBooks(state,'a');assert.deepEqual(b.gaps,[{from:'2026-05-30',to:'2026-07-01'}]);assert.equal(b.status,'attention');
 });
+test('investment accounts have no opening or closing balance: only coverage is checked',()=>{
+ const mf={id:'mf',name:'Mutual funds',bank:'',type:'Investment',last4:'',currency:'INR',archived:false};
+ const t=(id,statementId,date,amount)=>({id,statementId,date,amount,accountId:'mf'});
+ // A balance typed in earlier (meaningless for a fund) must not produce a balance, a break, a check or a prompt.
+ const state={accounts:[mf],statements:[
+  {id:'q1',accountId:'mf',from:'2026-04-01',to:'2026-06-30',opening:0,closing:999},
+  {id:'q2',accountId:'mf',from:'2026-07-01',to:'2026-09-30'}],
+  transactions:[t('1','q1','2026-04-05',500000),t('2','q2','2026-07-05',500000)]};
+ let b=accountBooks(state,'mf');
+ assert.equal(b.investment,true);assert.equal(b.status,'covered');assert.equal(b.balance,null);assert.equal(b.issues,0);
+ assert.deepEqual(b.breaks,[]);assert.deepEqual(b.checks,{q1:null,q2:null});assert.equal(b.overall,null);
+ assert.deepEqual([b.statements[0].opening,b.statements[0].closing],[null,null]);
+ // A missing quarter is still a gap to close.
+ state.statements.push({id:'q4',accountId:'mf',from:'2027-01-01',to:'2027-03-31'});
+ b=accountBooks(state,'mf');assert.deepEqual(b.gaps,[{from:'2026-10-01',to:'2026-12-31'}]);assert.equal(b.status,'attention');
+ // A bank account without balances still asks for them.
+ const bank={...mf,id:'b',type:'Savings'};
+ b=accountBooks({accounts:[bank],statements:[{id:'s',accountId:'b',from:'2026-04-01',to:'2026-04-30'}],transactions:[]},'b');
+ assert.equal(b.investment,false);assert.equal(b.status,'unverified');
+});
 test('Indian narrations map to bookkeeping categories by direction',()=>{
  assert.equal(categories.length,colors.length);
  const c=(d,a)=>classify(d,a).category;
