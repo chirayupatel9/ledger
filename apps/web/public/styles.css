@@ -562,3 +562,6 @@ tr.selected td:first-child{box-shadow:inset 3px 0 0 var(--accent-ink)}
 :root[data-theme=dark] .fix-add-form{border-color:#1f3350;background:#0d1d33}
 .fix-add [hidden]{display:none}
 .files-at-rest{display:flex;align-items:flex-start;gap:6px;margin:18px 0 0}.files-at-rest svg{flex:none;margin-top:3px}.files-at-rest b{color:var(--text)}
+/* Needs review: a row filled in from a matching earlier payee, waiting for you to confirm it. */
+.pill.matched{background:var(--accent-soft);color:var(--accent-ink);box-shadow:inset 0 0 0 1px var(--accent-line)}
+:root[data-theme=dark] .pill.matched{background:#12304f;color:#9cd8f5;box-shadow:inset 0 0 0 1px #1c4063}
