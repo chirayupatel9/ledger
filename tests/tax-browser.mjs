@@ -242,7 +242,13 @@ try{
  assert.equal(await page.locator('[data-card="tax"]').count(),0,'no old-regime card under the new regime');
  await ov.getByRole('button',{name:/Tax page/}).click();await page.waitForURL(base+'/tax');
 
- // 14. Phone: the page fits, the tabs work by touch, and the payments card and Income tab fit.
+ // 14. For your CA: the transfers file downloads with the Wise transfer in it (gross ₹8,56,110.60, the FIRC reference).
+ await page.locator('#tax-exports').waitFor();const [file]=await Promise.all([page.waitForEvent('download'),page.locator('[data-tax-export="receipts"]').click()]);
+ assert.equal(file.suggestedFilename(),'ledger-ca-2026-27-receipts.csv');
+ const csv=await (await import('node:fs/promises')).readFile(await file.path(),'utf8');
+ assert.match(csv,/^\uFEFF"Credited on","Sent on","What it is","USD"/);assert.match(csv,/"2026-11-05","","Client payment",9000\.00,"95\.1234",856110\.60,7\.50,"USD",713\.43,855397\.17,"FIRC\/2026\/0419","Yes","2026-005"/);
+
+ // 15. Phone: the page fits, the tabs work by touch, and the payments card and Income tab fit.
  const phone=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true,storageState:await context.storageState()}),p=await phone.newPage();
  p.on('pageerror',e=>problems.push('phone pageerror: '+e.message));
  await p.goto(base+'/tax');await p.locator('#tax-results .metrics').waitFor();await p.locator('#tax-tab-old').tap();await p.locator('#tax-tab-old[aria-selected="true"]').waitFor();await p.locator('#tax-payments').scrollIntoViewIfNeeded();
@@ -255,5 +261,5 @@ try{
  await p.locator('#tax-view-assets').tap();await p.locator('#tax-assets .tax-inv-item').first().waitFor();assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'Assets fits a phone');
  await p.goto(base+'/');await p.locator('.tax-overview').waitFor();assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'the Overview card fits a phone');
  assert.deepEqual(problems,[]);
- console.log('PASS: tax page (nav, empty prompt, handoff case ₹26,10,040, warnings, focus kept, $55 raise from January only, bad number refused, old-regime tab with capped 80C, keyboard tabs, save and reload, tax payments recorded from the bank, dismissed, added with a PAN refused, edited and removed, shortfalls and interest, rate history (assumptions’ rate brought over, same-date rate refused, a later rate changes only its months, removed), invoices (pre-filled rate and due date, used number refused, sent, paid after fees, edited, removed), transfers from abroad (a client payment with its FIRC copy, a PAN refused, own money as a transfer, the rate check, held abroad), business expenses (suggested from tags, changed, accepted, found by search, cash over ₹10,000 flagged, transfer fees, removed), assets (opening WDV, a bank purchase at half rate, a chair, never also an expense, kept by the assumptions and older tabs, removed), recorded figures in the estimate and the Overview card, older-tab save keeps all tax data), phone layout, no CSP violations.');
+ console.log('PASS: tax page (nav, empty prompt, handoff case ₹26,10,040, warnings, focus kept, $55 raise from January only, bad number refused, old-regime tab with capped 80C, keyboard tabs, save and reload, tax payments recorded from the bank, dismissed, added with a PAN refused, edited and removed, shortfalls and interest, rate history (assumptions’ rate brought over, same-date rate refused, a later rate changes only its months, removed), invoices (pre-filled rate and due date, used number refused, sent, paid after fees, edited, removed), transfers from abroad (a client payment with its FIRC copy, a PAN refused, own money as a transfer, the rate check, held abroad), business expenses (suggested from tags, changed, accepted, found by search, cash over ₹10,000 flagged, transfer fees, removed), assets (opening WDV, a bank purchase at half rate, a chair, never also an expense, kept by the assumptions and older tabs, removed), recorded figures in the estimate and the Overview card, a CSV for your CA, older-tab save keeps all tax data), phone layout, no CSP violations.');
 }finally{await browser.close();if(created)await remove().catch(()=>{});}
