@@ -244,9 +244,14 @@ export function createTaxViews({getState,money,esc,icon,save=null,render=()=>{},
    <p class="tax-inv-amount" id="tax-exp-amount" role="status">Allowable: <b>${money(Math.round(-t.amount*(v.pct||0)/100))}</b>${v.from==='payee'?' <small class="sub">· as you set for this payee before</small>':''}</p>
    <div class="tax-actions">${btn('Save',{variant:'primary',type:'submit',id:'tax-exp-save'})}${btn('Cancel',{type:'button',id:'tax-exp-cancel'})}</div></form>`;
  }
+ // Up to eight of the year's payments matching the search, without a business share yet.
+ function expenseMatches(year){
+  const st=getState(),q=expenseQuery.trim().toLowerCase(),label=t=>esc(transactionLabel(t,st.titleRules||[]).title);if(q.length<2)return '';
+  const matches=st.transactions.filter(t=>t.amount<0&&!t.business&&t.date>=`${year}-04-01`&&t.date<=`${year+1}-03-31`&&`${t.description} ${t.category}`.toLowerCase().includes(q)||(t.amount<0&&!t.business&&t.date>=`${year}-04-01`&&t.date<=`${year+1}-03-31`&&transactionLabel(t,st.titleRules||[]).title.toLowerCase().includes(q))).sort((a,b)=>a.date<b.date?1:-1).slice(0,8);
+  return matches.length?matches.map(t=>`<div class="report-line tax-found"><span>${fmtDate(t.date)} · ${label(t)} <small class="sub">${esc(t.category)}</small></span><span class="tax-line-actions"><b>${money(-t.amount)}</b>${btn('Add',{data:{'exp-edit':t.id}})}</span></div>`).join(''):'<p class="sub">No payments match.</p>';
+ }
  function expensesView(year){
   const st=getState(),fees=remittanceSummary(st,{year}).fees,e=businessExpenses(st,{year,fees}),found=businessSuggestions(st,{year}),label=t=>esc(transactionLabel(t,st.titleRules||[]).title),limit=rulesFor(year).cashLimitPerPayeePerDay;
-  const q=expenseQuery.trim().toLowerCase(),matches=q.length<2?[]:st.transactions.filter(t=>t.amount<0&&!t.business&&t.date>=`${year}-04-01`&&t.date<=`${year+1}-03-31`&&`${t.description} ${transactionLabel(t,st.titleRules||[]).title} ${t.category}`.toLowerCase().includes(q)).sort((a,b)=>a.date<b.date?1:-1).slice(0,8);
   const flagged=new Set(e.flags.flatMap(g=>g.transactions.map(t=>t.id)));
   const actions=t=>`<span class="tax-line-actions">${btn('Edit',{data:{'exp-edit':t.id}})}${btn(icon('trash',13),{data:{'exp-remove':t.id},attrs:{'aria-label':`Not a business expense: ${transactionLabel(t,st.titleRules||[]).title} on ${fmtDate(t.date)}`}})}</span>`;
   const cash=t=>flagged.has(t.id)?`<span class="tax-short">${icon('alert',12)} Cash over ₹${limit.toLocaleString('en-IN')}</span>`:'';
@@ -261,7 +266,7 @@ export function createTaxViews({getState,money,esc,icon,save=null,render=()=>{},
     ${e.heads.length?`<div class="tax-exp-heads">${e.heads.map(h=>line(`${esc(h.label)} <small class="sub">${h.transferFees?`transfer fees from Receipts${h.count?` + ${h.count} payment${h.count===1?'':'s'}`:''}`:`${h.count} payment${h.count===1?'':'s'}`}${h.gst?` · ${h.gst} with GST invoice`:''}</small>`,money(h.allowable))).join('')}${line('<b>Allowable</b>',`<b>${money(e.total)}</b>`,'total')}</div>`:''}
     ${e.rows.length?`<div class="table-wrap"><table><thead><tr><th>Date</th><th>Payee and head</th><th class="amount tax-sec">Paid</th><th class="amount">Share</th><th class="tax-sec">Paid by</th><th class="amount">Allowable</th><th></th></tr></thead><tbody>${rows}</tbody></table></div><div class="tax-inv-list">${items}</div>`:'<p class="insight">No business expenses yet for this year. Tag payments “Business expense” in Transactions, or find one below.</p>'}
     ${expenseForm?expenseFormHtml():`<div class="settings-body tax-exp-search"><h3>Add a payment</h3>${field('Search this year’s payments',input({type:'search',id:'tax-exp-q',autocomplete:'off',placeholder:'e.g. broadband, github, ca fees',value:expenseQuery}))}
-     <div id="tax-exp-matches">${matches.map(t=>`<div class="report-line tax-found"><span>${fmtDate(t.date)} · ${label(t)} <small class="sub">${esc(t.category)}</small></span><span class="tax-line-actions"><b>${money(-t.amount)}</b>${btn('Add',{data:{'exp-edit':t.id}})}</span></div>`).join('')}${q.length>=2&&!matches.length?'<p class="sub">No payments match.</p>':''}</div></div>`}</div>`;
+     <div id="tax-exp-matches">${expenseMatches(year)}</div></div>`}</div>`;
  }
  function receiptsView(year){return `${remitMetrics(year)}${unmatchedCard(year)}${remitCard(year)}`;}
  function pageTabs(){return `<div class="tax-tabs tax-page-tabs" role="tablist" aria-label="Tax page">${[['estimate','Estimate'],['income','Income'],['receipts','Receipts'],['expenses','Expenses']].map(([k,label])=>`<button type="button" role="tab" id="tax-view-${k}" aria-selected="${view===k}" tabindex="${view===k?0:-1}" data-tax-view="${k}">${label}</button>`).join('')}</div>`;}
@@ -449,7 +454,9 @@ export function createTaxViews({getState,money,esc,icon,save=null,render=()=>{},
    store(s=>{s.transactions=s.transactions.map(t=>all.has(t.id)?apply(t,all.get(t.id)):t);},'Business expenses added',`${all.size} business expense${all.size===1?'':'s'} added`);});
   document.querySelectorAll('[data-exp-skip]').forEach(el=>el.onclick=()=>store(s=>{const p=s.taxProfile||{};s.taxProfile={...p,notBusiness:[...(p.notBusiness||[]),el.dataset.expSkip]};},'Not a business expense','No longer suggested as a business expense'));
   document.querySelectorAll('[data-exp-remove]').forEach(el=>el.onclick=()=>store(s=>{s.transactions=s.transactions.map(t=>{if(t.id!==el.dataset.expRemove)return t;const {business,...rest}=t;return rest.taxTag==='business-expense'?(({taxTag,...r})=>r)(rest):rest;});},'Business expense removed','No longer a business expense. Undo with Ctrl+Z.'));
-  const q=$('#tax-exp-q');if(q)q.oninput=()=>{expenseQuery=q.value;const at=q.selectionStart;render();const again=$('#tax-exp-q');if(again){again.focus();try{again.setSelectionRange(at,at)}catch{}}};
+  // Searching redraws only the matches, so the field keeps focus and nothing else is rebuilt as you type.
+  const q=$('#tax-exp-q'),box=$('#tax-exp-matches');
+  if(q&&box){let timer=0;q.oninput=()=>{expenseQuery=q.value;clearTimeout(timer);timer=setTimeout(()=>{box.innerHTML=expenseMatches(year);box.querySelectorAll('[data-exp-edit]').forEach(el=>el.onclick=()=>open(el.dataset.expEdit));},120);};}
   const form=$('#tax-exp-form');if(!form)return;
   const f=name=>form.querySelector(`[name="${name}"]`),t=find(expenseForm.id);
   const share=()=>{const n=Number(f('pct').value);return /^\d{1,3}$/.test(f('pct').value.trim())&&n>=1&&n<=100?n:null;};
