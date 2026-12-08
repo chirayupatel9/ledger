@@ -1,4 +1,4 @@
-import {taxEstimate,profileYear,startMonth,taxYearOf,yearPayments,paymentSuggestions} from './tax-profile.js';
+import {taxEstimate,profileYear,startMonth,taxYearOf,yearPayments,paymentSuggestions,yearActuals} from './tax-profile.js';
 import {transactionLabel} from './transaction-labels.js';
 import {rulesFor} from './tax-rules.js';
 import {rateOn} from './income-tax.js';
@@ -46,14 +46,18 @@ export function createTaxViews({getState,money,esc,icon,save=null,render=()=>{},
  function assumptions(p,year){
   const s=p.scenario||{},r=s.raise||{},first=`${year}-04`,last=`${year+1}-03`;
   const num=(label,path,value,scale,hint,extra={})=>field(`<span>${label}${hint?` <small class="sub">${hint}</small>`:''}</span>`,input({type:'text',inputmode:'decimal',autocomplete:'off','data-tax':path,'data-scale':scale,value:show(value,scale,4),...extra}));
-  const st=getState(),history=st.rates||[],now=rateOn(history,today());
+  const st=getState(),history=st.rates||[],now=rateOn(history,today()),a=yearActuals(st,{year});
+  // Recorded receipts move the projection past the months they paid for.
+  const next=a.receipts?.through&&nextMonth(a.receipts.through),after=next?(next>first?next:first):null;
+  const recorded=(label,text,tab)=>field(label,`<p class="tax-rate-note">${text} ${btn('Open',{type:'button',data:{'tax-view':tab}})}</p>`);
   const rateFields=history.length?field('Hourly rate',`<p class="tax-rate-note">${now?`<b>${rateLabel(now)}</b> today, `:''}from your rate history (${history.length} rate${history.length===1?'':'s'}). ${btn('Edit rates',{type:'button',data:{'tax-view':'income'}})}</p>`)
    :`${num('Hourly rate ($)','scenario.centsPerHour',s.centsPerHour,100,'',{placeholder:'45'})}${num('New rate from a date ($)','scenario.raise.centsPerHour',r.centsPerHour,100,'optional',{placeholder:'55'})}${field('<span>Raise starts <small class="sub">not retroactive</small></span>',input({type:'date','data-tax':'scenario.raise.from',value:plain(r.from),min:`${year}-04-01`,max:`${year+1}-03-31`}))}`;
   return `<form class="card tax-assumptions" id="tax-form" novalidate><div class="card-head"><div><h2>Your assumptions</h2><p class="sub">${esc(rulesFor(year).yearLabel)} · 1 April ${year} to 31 March ${year+1}</p></div></div><div class="settings-body">
    <div class="form-grid">${num('Hours a month','scenario.hoursPerMonth',s.hoursPerMonth,100,'',{placeholder:'200'})}${rateFields}
-   ${num('Rupees per dollar','scenario.rateE4',s.rateE4,10000,'',{placeholder:'95'})}${field('Project from',input({type:'month','data-tax':'scenario.fromMonth',value:startMonth(s,year,today()),min:first,max:last}))}
-   ${num('Received so far this year (₹)','scenario.receiptsYtdPaise',s.receiptsYtdPaise,100,'before that month')}${num('Expenses for the year (₹)','scenario.expensesPaise',s.expensesPaise,100,'allowable',{placeholder:'400000'})}
-   ${num('Depreciation (₹)','scenario.depreciationPaise',s.depreciationPaise,100,'equipment, furniture')}${field('Profit method',select({'data-tax':'method'},options([{value:'actual',label:'Actual profit (books of account)'},{value:'presumptive',label:'Presumptive (50% of receipts)'}],p.method||'actual')))}</div>
+   ${num('Rupees per dollar','scenario.rateE4',s.rateE4,10000,'',{placeholder:'95'})}${field(after?`<span>Project from <small class="sub">${after>last?'every month is paid for':`${monthName(after)} on, after the transfers`}</small></span>`:'Project from',input({type:'month','data-tax':'scenario.fromMonth',value:startMonth(s,year,today()),min:first,max:last}))}
+   ${a.receipts?recorded('Received so far this year',`<b>${money(a.receipts.amount,true)}</b> from ${a.receipts.count} client transfer${a.receipts.count===1?'':'s'}${a.receipts.through?`, for work through ${monthName(a.receipts.through)}`:''}. Later months are projected.`,'receipts'):num('Received so far this year (₹)','scenario.receiptsYtdPaise',s.receiptsYtdPaise,100,'before that month')}
+   ${num('Expenses for the year (₹)','scenario.expensesPaise',s.expensesPaise,100,a.expenses?`${money(a.expenses.amount,true)} recorded; this covers the months left`:'allowable',{placeholder:'400000'})}
+   ${a.depreciation?recorded('Depreciation',`<b>${money(a.depreciation.amount,true)}</b> from your ${a.depreciation.count} asset${a.depreciation.count===1?'':'s'} and opening values.`,'assets'):num('Depreciation (₹)','scenario.depreciationPaise',s.depreciationPaise,100,'equipment, furniture')}${field('Profit method',select({'data-tax':'method'},options([{value:'actual',label:'Actual profit (books of account)'},{value:'presumptive',label:'Presumptive (50% of receipts)'}],p.method||'actual')))}</div>
    <div class="tax-actions">${btn('Save assumptions',{variant:'primary',type:'submit',id:'tax-save',disabled:!dirty()})}${btn('Discard changes',{action:'tax-discard',id:'tax-discard',disabled:!dirty()})}<span class="sub" id="tax-status" role="status">${dirty()?'Unsaved changes':''}</span></div>
   </div></form>`;
  }
@@ -132,14 +136,16 @@ export function createTaxViews({getState,money,esc,icon,save=null,render=()=>{},
   return `<details class="card tax-months"><summary><b>Month by month</b> <span class="sub">${ms.length} months projected · hours × the rate in force on the 1st × rupees per dollar</span></summary><div class="table-wrap"><table><thead><tr><th>Month</th><th class="amount">Rate</th><th class="amount">Billed (USD)</th><th class="amount">Receipts (₹)</th></tr></thead><tbody>
    ${ms.map(m=>`<tr><td>${monthName(m.month)}</td><td class="amount">$${(m.centsPerHour/100).toLocaleString('en-US')}/hr</td><td class="amount">$${(m.usd/100).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2})}</td><td class="amount">${money(m.inr)}</td></tr>`).join('')}</tbody></table></div></details>`;
  }
+ // The estimate from your assumptions and whatever the other tabs have recorded for the year.
+ function estimate(p){const st=getState(),year=profileYear(p,today());return taxEstimate(p,{today:today(),payments:st.taxPayments,rates:st.rates,actuals:year===null?null:yearActuals(st,{year})});}
  function results(){
-  const p=profile(),e=taxEstimate(p,{today:today(),payments:getState().taxPayments,rates:getState().rates});
+  const p=profile(),e=estimate(p);
   if(e.year===null)return `<div class="card"><p class="insight">There are no tax rules for ${taxYearOf(today())}–${String(taxYearOf(today())+1).slice(-2)} yet.</p></div>`;
   if(!e.ready)return `<div class="card tax-empty"><p class="insight">Enter your ${e.missing.join(', ')} to see the year’s estimate.</p></div>`;
   return `<div id="tax-warnings">${warnings(e)}</div>${metrics(e)}${regimeCard(e,p)}${scheduleCard(e)}`;
  }
  // The month-by-month table sits below the payments card, so payments stay next to the dates they count towards.
- function monthsBlock(){const e=taxEstimate(profile(),{today:today(),payments:getState().taxPayments,rates:getState().rates});return e.ready?monthsCard(e):'';}
+ function monthsBlock(){const e=estimate(profile());return e.ready?monthsCard(e):'';}
 
  // Income: your rate over time, and the invoices you send (draft → sent → paid).
  function ratesCard(year){
@@ -535,6 +541,18 @@ export function createTaxViews({getState,money,esc,icon,save=null,render=()=>{},
   const discard=$('#tax-discard');if(discard)discard.onclick=e=>{e.preventDefault();draft=null;tab=null;render();};
   bindResults();
  }
+ // The Overview card: the year's estimate in brief, from the same figures as the Tax page. Empty until it can be worked out.
+ function overview(){
+  const p=saved(),e=estimate(p);if(!e.ready)return '';
+  const n=e.schedule.next,t=e.regimes[e.regime],yy=String(e.year+1).slice(-2),warn=e.thresholds.filter(x=>x.level!=='ok');
+  const stat=(label,value,note)=>`<div class="tax-ov-stat"><span>${label}</span><b>${value}</b><small class="sub">${note}</small></div>`;
+  return `<div class="card tax-overview"><div class="card-head"><div><h2>Tax estimate · ${e.year}–${yy}</h2><p class="sub">${e.regime==='new'?'New':'Old'} regime · an estimate, not tax advice</p></div><button class="text-link" data-page="tax">Tax page ${icon('chevron',12)}</button></div>
+   <div class="tax-ov-grid">${stat('Estimated tax',money(e.tax,true),`${t.effectivePercent.toLocaleString('en-IN')}% of ${money(t.taxableIncome,true)} profit`)}
+    ${n?stat('Next advance tax',fmtDate(n.date),`${n.toPay?`${money(n.toPay,true)} to pay`:'Paid up'} · ${n.daysLeft===0?'due today':n.daysLeft===1?'1 day left':`${n.daysLeft} days left`}`):stat('Advance tax',e.schedule.required?'Dates passed':'Not due',e.schedule.required?'Pay any balance as self-assessment tax':'Under ₹10,000')}
+    ${stat('Received so far',money(e.projection.receiptsYtd,true),e.sources.receipts==='recorded'?`From ${e.actuals.receipts.count} transfer${e.actuals.receipts.count===1?'':'s'} recorded`:'As you typed it')}
+    ${stat('Projected receipts',money(e.projection.receipts,true),`${e.sources.monthsLeft} month${e.sources.monthsLeft===1?'':'s'} still to come`)}</div>
+   ${warn.length||e.schedule.interest?`<div class="tax-ov-notes">${warn.map(x=>`<p>${icon('alert',13)} ${x.id==='audit'?'Tax audit':'Presumptive limit'}: receipts ${x.level==='crossed'?'are above':'are projected to pass'} ${money(x.limit,true)}.</p>`).join('')}${e.schedule.interest?`<p>${icon('alert',13)} Advance tax is short: about ${money(e.schedule.interest,true)} of interest so far.</p>`:''}</div>`:''}</div>`;
+ }
  function leave(){if(busy)return false;if(dirty()&&!confirm('Discard your unsaved tax assumptions?'))return false;draft=null;tab=null;editing=null;invoiceForm=null;remitForm=null;expenseForm=null;assetForm=null;return true;}
- return {page,bind,leave,dirty};
+ return {page,bind,leave,dirty,overview};
 }
