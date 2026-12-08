@@ -615,3 +615,7 @@ tr.selected td:first-child{box-shadow:inset 3px 0 0 var(--accent-ink)}
 :root[data-theme=dark] .tax-verdict{background:#0f2a47;border-color:#1f4a75;color:#cfe5fb}:root[data-theme=dark] .tax-verdict.even{background:var(--surface-3);color:var(--text-2)}
 .tax-compare-card tr.tax-compare-total td{background:var(--surface-3)}.tax-found-deductions{border-top:1px solid var(--line);display:flex;align-items:center;gap:14px;flex-wrap:wrap}
 @media(max-width:580px){.tax-verdict{margin:14px}.tax-compare-card th,.tax-compare-card td{padding:10px 10px}.tax-compare-card td:first-child,.tax-compare-card th:first-child{padding-left:14px;white-space:normal}}
+.files-at-rest{display:flex;align-items:flex-start;gap:6px;margin:18px 0 0}.files-at-rest svg{flex:none;margin-top:3px}.files-at-rest b{color:var(--text)}
+/* Needs review: a row filled in from a matching earlier payee, waiting for you to confirm it. */
+.pill.matched{background:var(--accent-soft);color:var(--accent-ink);box-shadow:inset 0 0 0 1px var(--accent-line)}
+:root[data-theme=dark] .pill.matched{background:#12304f;color:#9cd8f5;box-shadow:inset 0 0 0 1px #1c4063}
