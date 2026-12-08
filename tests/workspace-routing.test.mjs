@@ -13,3 +13,8 @@ test('login destinations reject external or unsupported paths and discard unsafe
  assert.equal(safeReturnTo('/reports?account=%3Cscript%3E&period=2026-13&next=https://evil.test'),'/reports');
  assert.equal(safeReturnTo('/accounts?account=a&unexpected=value'),'/accounts?account=a');
 });
+test('the Tax page has its own address and is a safe login destination',()=>{
+ assert.equal(workspaceURL('tax','all','fy-2026'),'/tax?period=fy-2026');
+ assert.deepEqual(readWorkspaceLocation('/tax',''),{page:'tax',account:'all',period:'all'});
+ assert.equal(safeReturnTo('/tax'),'/tax');assert.equal(safeReturnTo('/taxes'),'/');
+});

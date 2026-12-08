@@ -4,7 +4,8 @@ import {taxTagIds} from './tax.js';
 import {normalizeTransfers} from './transfers.js';
 import {defaultPreferences,dashboardCards,reportCards} from './preferences.js';
 import {validTags} from './tags.js';
-export type LedgerState={schemaVersion:number;accounts:any[];transactions:any[];statements:any[];rules:any[];initialized:boolean;preferences:any;titleRules:any[];customCategories:any[];categoryOverrides:Record<string,any>;recurringDismissed:{key:string;payee:string;at:string}[];tagRules:{id:string;mode:string;keyword:string;tag:string}[];budgets:{category:string;amount:number}[];fundMatches:{scheme:string;code:number|null}[];receipts:any[]};
+import {taxYears} from './tax-rules.js';
+export type LedgerState={schemaVersion:number;accounts:any[];transactions:any[];statements:any[];rules:any[];initialized:boolean;preferences:any;titleRules:any[];customCategories:any[];categoryOverrides:Record<string,any>;recurringDismissed:{key:string;payee:string;at:string}[];tagRules:{id:string;mode:string;keyword:string;tag:string}[];budgets:{category:string;amount:number}[];fundMatches:{scheme:string;code:number|null}[];receipts:any[];taxProfile?:any};
 export class InputError extends Error{status=400}
 const fail=(m:string):never=>{throw new InputError(m)};
 const string=(v:unknown,max:number)=>typeof v==='string'&&v.length<=max;
@@ -14,6 +15,28 @@ const day=(v:unknown)=>v===undefined||(typeof v==='string'&&parseDate(v)===v);
 // A receipt is a photo stored with POST /api/files; ledger.ts checks the file exists and belongs to this person.
 const receipt=(r:any)=>r&&id(r.id)&&string(r.name,255)&&string(r.addedAt,40)&&Number.isFinite(Date.parse(r.addedAt));
 const sources=['message','receipt'];
+const plain=(v:unknown)=>!!v&&typeof v==='object'&&!Array.isArray(v);
+const whole=(v:unknown,max:number)=>Number.isSafeInteger(v)&&(v as number)>=0&&(v as number)<=max;
+function cleanTaxProfile(p:any){
+ if(p===undefined||p===null)return undefined;
+ const bad='Invalid tax assumptions. Check the amounts, rates and months.';
+ if(!plain(p))fail(bad);
+ const year=p.year??null;if(year!==null&&!taxYears.includes(year))fail('There are no tax rules for that year.');
+ if(p.regime!==undefined&&!['new','old'].includes(p.regime))fail(bad);
+ if(p.method!==undefined&&!['actual','presumptive'].includes(p.method))fail(bad);
+ const y=year??taxYears.at(-1),first=`${y}-04`,last=`${y+1}-03`;
+ const out:any={...(year!==null?{year}:{}),...(p.regime?{regime:p.regime}:{}),...(p.method?{method:p.method}:{})};
+ const pick=(o:any,rules:Record<string,(v:unknown)=>boolean>)=>{const r:any={};for(const [k,ok] of Object.entries(rules)){if(o[k]===undefined)continue;if(!ok(o[k]))fail(bad);r[k]=o[k];}return r;};
+ if(p.scenario!==undefined){
+  if(!plain(p.scenario))fail(bad);
+  const s=p.scenario,money=(v:unknown)=>whole(v,1e14);
+  const scenario=pick(s,{fromMonth:v=>typeof v==='string'&&/^\d{4}-(0[1-9]|1[0-2])$/.test(v)&&v>=first&&v<=last,hoursPerMonth:v=>whole(v,74400),centsPerHour:v=>whole(v,1e7),rateE4:v=>whole(v,1e7),expensesPaise:money,depreciationPaise:money,receiptsYtdPaise:money});
+  if(s.raise!==undefined){if(!plain(s.raise)||!whole(s.raise.centsPerHour,1e7)||!s.raise.centsPerHour||!day(s.raise.from)||!s.raise.from||s.raise.from<`${y}-04-01`||s.raise.from>`${y+1}-03-31`)fail('Invalid raise. Enter the new rate and a date inside the tax year.');scenario.raise={centsPerHour:s.raise.centsPerHour,from:s.raise.from};}
+  out.scenario=scenario;
+ }
+ if(p.oldRegime!==undefined){if(!plain(p.oldRegime))fail(bad);out.oldRegime=pick(p.oldRegime,{c80:v=>whole(v,1e14),ccd1b80:v=>whole(v,1e14),d80:v=>whole(v,1e14),other:v=>whole(v,1e14)});}
+ return out;
+}
 export function validateLedger(input:any):LedgerState{
  if(!input||!Array.isArray(input.transactions)||!Array.isArray(input.statements)||!Array.isArray(input.rules))fail('Invalid ledger data.');
  if(input.transactions.length>25000||input.statements.length>2000||input.rules.length>500)fail('This ledger exceeds the supported limit (25,000 transactions, 2,000 statements, 500 rules).');
@@ -102,8 +125,11 @@ export function validateLedger(input:any):LedgerState{
   const scheme=m.scheme.trim().replace(/\s+/g,' ');if(schemes.has(scheme.toLowerCase()))fail('A fund is matched twice. Refresh and retry.');
   schemes.add(scheme.toLowerCase());return {scheme,code:m.code};
  });
+ // Tax page assumptions (one optional object). Amounts are integer paise or cents, hours are × 100, rateE4 is rupees per
+ // dollar × 10,000; months and the raise date stay inside the tax year. Unknown fields are dropped.
+ const taxProfile=cleanTaxProfile(input.taxProfile);
  // Recurring payments you marked as not recurring, by their series key.
  if(input.recurringDismissed!==undefined&&(!Array.isArray(input.recurringDismissed)||input.recurringDismissed.length>500))fail('Up to 500 payments can be marked as not recurring.');
  const keys=new Set<string>(),recurringDismissed=(input.recurringDismissed||[]).map((d:any)=>{if(!d||!string(d.key,400)||!d.key||keys.has(d.key)||!string(d.payee,160)||!string(d.at,40)||!Number.isFinite(Date.parse(d.at)))fail('Invalid recurring payment mark.');keys.add(d.key);return {key:d.key,payee:d.payee,at:d.at};});
- return {schemaVersion:2,accounts,transactions,statements,rules,initialized:!!input.initialized,preferences,titleRules,customCategories,categoryOverrides,fundMatches,receipts,recurringDismissed,tagRules,budgets};
+ return {schemaVersion:2,accounts,transactions,statements,rules,initialized:!!input.initialized,preferences,titleRules,customCategories,categoryOverrides,fundMatches,receipts,recurringDismissed,tagRules,budgets,...(taxProfile?{taxProfile}:{})};
 }
