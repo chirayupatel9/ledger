@@ -1,11 +1,14 @@
 import {taxEstimate,profileYear,startMonth,taxYearOf,yearPayments,paymentSuggestions} from './tax-profile.js';
 import {transactionLabel} from './transaction-labels.js';
 import {rulesFor} from './tax-rules.js';
+import {rateOn} from './income-tax.js';
+import {effectiveRates,invoiceDraft,invoiceSummary,invoiceAmount,addDays,paymentTermDays} from './contracting.js';
 import {fmtDate,istDate} from './format.js';
 import {btn,field,input,select,options} from './ui.js';
 // The Tax page: your assumptions for the year (hours, rate, a raise, the exchange rate, expenses and receipts so far),
 // saved in the ledger as taxProfile, and the estimate tax-profile.js makes from them: tax under each regime in its own
 // tab, the advance-tax dates and the audit and presumptive warnings. Results follow your typing; Save keeps them.
+// The Income tab keeps your hourly rate over time and the invoices you send.
 export function createTaxViews({getState,money,esc,icon,save=null,render=()=>{},toast=()=>{}}){
  let draft=null,tab=null,busy=false;
  const saved=()=>getState().taxProfile||{};
@@ -14,6 +17,7 @@ export function createTaxViews({getState,money,esc,icon,save=null,render=()=>{},
  const assumed=p=>JSON.stringify({...p,notPayments:undefined});
  const dirty=()=>!!draft&&assumed(draft)!==assumed(saved());
  let editing=null; // the id of the tax payment being edited
+ let view='estimate',invoiceForm=null; // the page tab, and the invoice being added or edited ({id?, values})
  const today=()=>istDate();
  const $=s=>document.querySelector(s);
  const plain=v=>v===undefined||v===null?'':String(v);
@@ -24,15 +28,20 @@ export function createTaxViews({getState,money,esc,icon,save=null,render=()=>{},
  const lakh=r=>'₹'+(r>=1e7?(r/1e7).toLocaleString('en-IN',{maximumFractionDigits:2})+'Cr':r>=1e5?(r/1e5).toLocaleString('en-IN',{maximumFractionDigits:2})+'L':r.toLocaleString('en-IN'));
  const monthName=m=>new Date(m+'-15T00:00:00Z').toLocaleDateString('en-IN',{timeZone:'UTC',month:'short',year:'numeric'});
  const metric=(label,value,i,note,highlight=false)=>`<div class="metric ${highlight?'highlight':''}"><div class="metric-label">${label}<div class="metric-icon">${icon(i,15)}</div></div><div class="metric-value">${value}</div><div class="metric-foot">${note}</div></div>`;
+ const usd=c=>'$'+(c/100).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
+ const rateLabel=c=>'$'+(c/100).toLocaleString('en-US',{maximumFractionDigits:2})+'/hr';
+ const hoursLabel=h=>(h/100).toLocaleString('en-US',{maximumFractionDigits:2});
  const line=(label,value,cls='')=>`<div class="report-line ${cls}"><span>${label}</span><span>${value}</span></div>`;
 
  // Assumptions: data-tax names the field (scenario.hoursPerMonth…), data-scale converts the typed number.
  function assumptions(p,year){
   const s=p.scenario||{},r=s.raise||{},first=`${year}-04`,last=`${year+1}-03`;
   const num=(label,path,value,scale,hint,extra={})=>field(`<span>${label}${hint?` <small class="sub">${hint}</small>`:''}</span>`,input({type:'text',inputmode:'decimal',autocomplete:'off','data-tax':path,'data-scale':scale,value:show(value,scale,4),...extra}));
+  const st=getState(),history=st.rates||[],now=rateOn(history,today());
+  const rateFields=history.length?field('Hourly rate',`<p class="tax-rate-note">${now?`<b>${rateLabel(now)}</b> today, `:''}from your rate history (${history.length} rate${history.length===1?'':'s'}). ${btn('Edit rates',{type:'button',data:{'tax-view':'income'}})}</p>`)
+   :`${num('Hourly rate ($)','scenario.centsPerHour',s.centsPerHour,100,'',{placeholder:'45'})}${num('New rate from a date ($)','scenario.raise.centsPerHour',r.centsPerHour,100,'optional',{placeholder:'55'})}${field('<span>Raise starts <small class="sub">not retroactive</small></span>',input({type:'date','data-tax':'scenario.raise.from',value:plain(r.from),min:`${year}-04-01`,max:`${year+1}-03-31`}))}`;
   return `<form class="card tax-assumptions" id="tax-form" novalidate><div class="card-head"><div><h2>Your assumptions</h2><p class="sub">${esc(rulesFor(year).yearLabel)} · 1 April ${year} to 31 March ${year+1}</p></div></div><div class="settings-body">
-   <div class="form-grid">${num('Hours a month','scenario.hoursPerMonth',s.hoursPerMonth,100,'',{placeholder:'200'})}${num('Hourly rate ($)','scenario.centsPerHour',s.centsPerHour,100,'',{placeholder:'45'})}
-   ${num('New rate from a date ($)','scenario.raise.centsPerHour',r.centsPerHour,100,'optional',{placeholder:'55'})}${field('<span>Raise starts <small class="sub">not retroactive</small></span>',input({type:'date','data-tax':'scenario.raise.from',value:plain(r.from),min:`${year}-04-01`,max:`${year+1}-03-31`}))}
+   <div class="form-grid">${num('Hours a month','scenario.hoursPerMonth',s.hoursPerMonth,100,'',{placeholder:'200'})}${rateFields}
    ${num('Rupees per dollar','scenario.rateE4',s.rateE4,10000,'',{placeholder:'95'})}${field('Project from',input({type:'month','data-tax':'scenario.fromMonth',value:startMonth(s,year,today()),min:first,max:last}))}
    ${num('Received so far this year (₹)','scenario.receiptsYtdPaise',s.receiptsYtdPaise,100,'before that month')}${num('Expenses for the year (₹)','scenario.expensesPaise',s.expensesPaise,100,'allowable',{placeholder:'400000'})}
    ${num('Depreciation (₹)','scenario.depreciationPaise',s.depreciationPaise,100,'equipment, furniture')}${field('Profit method',select({'data-tax':'method'},options([{value:'actual',label:'Actual profit (books of account)'},{value:'presumptive',label:'Presumptive (50% of receipts)'}],p.method||'actual')))}</div>
@@ -115,18 +124,58 @@ export function createTaxViews({getState,money,esc,icon,save=null,render=()=>{},
    ${ms.map(m=>`<tr><td>${monthName(m.month)}</td><td class="amount">$${(m.centsPerHour/100).toLocaleString('en-US')}/hr</td><td class="amount">$${(m.usd/100).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2})}</td><td class="amount">${money(m.inr)}</td></tr>`).join('')}</tbody></table></div></details>`;
  }
  function results(){
-  const p=profile(),e=taxEstimate(p,{today:today(),payments:getState().taxPayments});
+  const p=profile(),e=taxEstimate(p,{today:today(),payments:getState().taxPayments,rates:getState().rates});
   if(e.year===null)return `<div class="card"><p class="insight">There are no tax rules for ${taxYearOf(today())}–${String(taxYearOf(today())+1).slice(-2)} yet.</p></div>`;
   if(!e.ready)return `<div class="card tax-empty"><p class="insight">Enter your ${e.missing.join(', ')} to see the year’s estimate.</p></div>`;
   return `<div id="tax-warnings">${warnings(e)}</div>${metrics(e)}${regimeCard(e,p)}${scheduleCard(e)}`;
  }
  // The month-by-month table sits below the payments card, so payments stay next to the dates they count towards.
- function monthsBlock(){const e=taxEstimate(profile(),{today:today(),payments:getState().taxPayments});return e.ready?monthsCard(e):'';}
+ function monthsBlock(){const e=taxEstimate(profile(),{today:today(),payments:getState().taxPayments,rates:getState().rates});return e.ready?monthsCard(e):'';}
 
+ // Income: your rate over time, and the invoices you send (draft → sent → paid).
+ function ratesCard(year){
+  const st=getState(),list=[...(st.rates||[])].sort((a,b)=>a.effectiveFrom<b.effectiveFrom?1:-1),current=list.find(r=>r.effectiveFrom<=today()),s=st.taxProfile?.scenario||{};
+  const fallback=!list.length&&s.centsPerHour?`<p class="insight">Your assumptions use ${rateLabel(s.centsPerHour)}${s.raise?.centsPerHour&&s.raise.from?`, then ${rateLabel(s.raise.centsPerHour)} from ${fmtDate(s.raise.from)}`:''}. Add a rate to keep a history; ${s.raise?.centsPerHour?'both move':'it moves'} here when you do.</p>`:'';
+  return `<div class="card tax-rates" id="tax-rates"><div class="card-head"><div><h2>Hourly rate</h2><p class="sub">Each rate applies from its start date only. Months before it keep the rate they had.</p></div></div>
+   ${fallback}${list.length?list.map(r=>line(`From ${fmtDate(r.effectiveFrom)}${r===current?' <span class="pill ok">In force today</span>':''}${r.note?` <small class="sub">${esc(r.note)}</small>`:''}`,`<span class="tax-line-actions"><b>${rateLabel(r.centsPerHour)}</b>${btn(icon('trash',13),{data:{'rate-remove':r.id},attrs:{'aria-label':`Remove the rate from ${fmtDate(r.effectiveFrom)}`}})}</span>`)).join(''):fallback?'':'<p class="insight">No rates yet.</p>'}
+   <form class="settings-body tax-pay-form" id="tax-rate-form" novalidate><h3>Add a rate</h3><div class="form-grid">${field('Starts on',input({type:'date',name:'effectiveFrom',required:true}))}${field('Rate ($ an hour)',input({type:'text',name:'rate',inputmode:'decimal',autocomplete:'off',required:true}))}${field('<span>Note <small class="sub">optional</small></span>',input({type:'text',name:'note',maxlength:120,autocomplete:'off'}))}</div>
+   <div class="tax-actions">${btn('Add rate',{variant:'primary',type:'submit',id:'tax-rate-save'})}</div></form></div>`;
+ }
+ function invoiceStatus(v){
+  if(v.status==='paid')return `<span class="pill ok">${icon('check',11)} Paid ${fmtDate(v.paidOn)}</span>`;
+  if(v.status==='sent')return v.dueOn<today()?`<span class="pill review">${icon('alert',11)} Overdue</span>`:'<span class="pill">Sent</span>';
+  return '<span class="pill">Draft</span>';
+ }
+ function invoiceFormHtml(){
+  const v=invoiceForm.values,paid=v.status==='paid';
+  return `<form class="settings-body tax-pay-form" id="tax-inv-form" novalidate><h3>${invoiceForm.id?`Edit invoice ${esc(v.number)}`:'New invoice'}</h3><div class="form-grid">
+   ${field('Month',input({type:'month',name:'period',required:true,value:v.period}))}${field('Invoice number',input({type:'text',name:'number',required:true,maxlength:30,autocomplete:'off',value:v.number}))}
+   ${field('Hours',input({type:'text',name:'hours',inputmode:'decimal',autocomplete:'off',required:true,value:show(v.hours,100)}))}${field('<span>Rate ($ an hour) <small class="sub">from your history</small></span>',input({type:'text',name:'rate',inputmode:'decimal',autocomplete:'off',required:true,value:show(v.centsPerHour,100)}))}
+   ${field('Issued on',input({type:'date',name:'issuedOn',required:true,value:v.issuedOn}))}${field(`<span>Due on <small class="sub">${paymentTermDays} days</small></span>`,input({type:'date',name:'dueOn',required:true,value:v.dueOn}))}
+   ${field('Status',select({name:'status'},options([{value:'draft',label:'Draft'},{value:'sent',label:'Sent'},{value:'paid',label:'Paid'}],v.status)))}
+   <div class="tax-inv-paid"${paid?'':' hidden'}>${field('Paid on',input({type:'date',name:'paidOn',value:v.paidOn||''}))}</div><div class="tax-inv-paid"${paid?'':' hidden'}>${field('<span>Amount received ($) <small class="sub">after bank fees</small></span>',input({type:'text',name:'paid',inputmode:'decimal',autocomplete:'off',value:v.paidCents!==undefined?show(v.paidCents,100):''}))}</div></div>
+   ${field('<span>Services <small class="sub">optional, for the PDF later</small></span>',`<textarea class="input" name="services" rows="2" maxlength="2000">${esc(v.services||'')}</textarea>`)}
+   <p class="tax-inv-amount" id="tax-inv-amount" role="status">Amount: <b>${usd(invoiceAmount(v.hours||0,v.centsPerHour||0))}</b></p>
+   <div class="tax-actions">${btn(invoiceForm.id?'Save invoice':'Add invoice',{variant:'primary',type:'submit',id:'tax-inv-save'})}${btn('Cancel',{type:'button',id:'tax-inv-cancel'})}</div></form>`;
+ }
+ function invoicesCard(year){
+  const st=getState(),sum=invoiceSummary(st.invoices,{year,today:today()}),list=(st.invoices||[]).filter(v=>v.period>=`${year}-04`&&v.period<=`${year+1}-03`).sort((a,b)=>a.period<b.period?1:a.period>b.period?-1:0);
+  const actions=v=>`<span class="tax-line-actions">${v.status==='draft'?btn('Mark sent',{data:{'inv-sent':v.id}}):v.status==='sent'?btn('Mark paid',{data:{'inv-paid':v.id}}):''}${btn('Edit',{data:{'inv-edit':v.id}})}${btn(icon('trash',13),{data:{'inv-remove':v.id},attrs:{'aria-label':`Remove invoice ${v.number}`}})}</span>`;
+  const rows=list.map(v=>`<tr><td>${monthName(v.period)}</td><td>${esc(v.number)}</td><td class="amount tax-sec">${hoursLabel(v.hours)}</td><td class="amount tax-sec">${rateLabel(v.centsPerHour)}</td><td class="amount">${usd(v.amountCents)}</td><td>${invoiceStatus(v)}</td><td class="tax-sec">${fmtDate(v.dueOn)}</td><td>${actions(v)}</td></tr>`).join('');
+  // On a phone each invoice is a short stack instead of a table row (shown or hidden by the stylesheet).
+  const items=list.map(v=>`<div class="tax-inv-item"><div class="tax-inv-top"><span><b>${monthName(v.period)}</b> <small class="sub">${esc(v.number)}</small></span><b>${usd(v.amountCents)}</b></div><div class="tax-inv-meta">${invoiceStatus(v)}<small class="sub">${hoursLabel(v.hours)} h at ${rateLabel(v.centsPerHour)} · due ${fmtDate(v.dueOn)}</small></div>${actions(v)}</div>`).join('');
+  return `<div class="metrics">${metric('Billed this year',usd(sum.billed),'arrow',`${sum.count} invoice${sum.count===1?'':'s'}${sum.drafts?` · ${sum.drafts} draft${sum.drafts===1?'':'s'}`:''}`)}${metric('Received',usd(sum.received),'wallet',sum.fees?`${usd(sum.fees)} less than billed, in bank fees`:'On paid invoices')}
+    ${metric('Outstanding',usd(sum.outstanding),'calendar','Sent, not yet paid')}${metric('Overdue',String(sum.overdue.length),'alert',sum.overdue.length?sum.overdue.map(v=>esc(v.number)).join(', '):`Payable within ${paymentTermDays} days`,sum.overdue.length>0)}</div>
+   <div class="card tax-invoices" id="tax-invoices"><div class="table-toolbar"><div><h2>Invoices</h2><p class="sub">${esc(rulesFor(year).yearLabel)}. In USD; they count as receipts once the money reaches India (a later update).</p></div>${invoiceForm?'':btn(`${icon('plus',13)} New invoice`,{variant:'primary',id:'tax-inv-new'})}</div>
+   ${list.length?`<div class="table-wrap"><table><thead><tr><th>Month</th><th>Number</th><th class="amount tax-sec">Hours</th><th class="amount tax-sec">Rate</th><th class="amount">Amount</th><th>Status</th><th class="tax-sec">Due</th><th></th></tr></thead><tbody>${rows}</tbody></table></div><div class="tax-inv-list">${items}</div>`:'<p class="insight">No invoices yet for this year.</p>'}
+   ${invoiceForm?invoiceFormHtml():''}</div>`;
+ }
+ function incomeView(year){return `${invoicesCard(year)}${ratesCard(year)}`;}
+ function pageTabs(){return `<div class="tax-tabs tax-page-tabs" role="tablist" aria-label="Tax page">${[['estimate','Estimate'],['income','Income']].map(([k,label])=>`<button type="button" role="tab" id="tax-view-${k}" aria-selected="${view===k}" tabindex="${view===k?0:-1}" data-tax-view="${k}">${label}</button>`).join('')}</div>`;}
  function page(){
   const p=profile(),year=profileYear(p,today());
   return `<div class="tax-page"><div class="review-strip tax-disclaimer">${icon('alert',18)}<div><b>Estimates, not tax advice.</b><p>These figures follow ${esc(year?rulesFor(year).act:'the Income-tax Act')} as entered in Ledger. A CA has not confirmed them yet, so check with your CA before you pay or file. <span class="pill review">Unverified rules</span></p></div></div>
-   ${year===null?'':assumptions(p,year)}<div id="tax-results">${results()}</div>${year===null?'':paymentsCard(year)}<div id="tax-months-wrap">${year===null?'':monthsBlock()}</div></div>`;
+   ${year===null?'':pageTabs()}${year!==null&&view==='income'?incomeView(year):`${year===null?'':assumptions(p,year)}<div id="tax-results">${results()}</div>${year===null?'':paymentsCard(year)}<div id="tax-months-wrap">${year===null?'':monthsBlock()}</div>`}</div>`;
  }
  // Typing refreshes the results without redrawing the form, so the field keeps focus.
  function refresh(){const r=$('#tax-results');if(!r)return;const focus=document.activeElement?.dataset?.tax,at=document.activeElement?.selectionStart;r.innerHTML=results();bindResults();const m=$('#tax-months-wrap');if(m)m.innerHTML=monthsBlock();
@@ -161,9 +210,9 @@ export function createTaxViews({getState,money,esc,icon,save=null,render=()=>{},
   finally{busy=false;refresh();}
  }
  // Payments are saved as soon as you record, edit or remove one. A failed save puts the ledger back (see save()).
- async function store(change,action,message){
+ async function store(change,action,message,onSaved){
   if(busy||!save)return;busy=true;
-  try{change(getState());if(await save(action)){editing=null;toast(message);}render();}finally{busy=false;}
+  try{change(getState());if(await save(action)){editing=null;invoiceForm=null;onSaved?.();toast(message);}render();}finally{busy=false;}
  }
  function bindPayments(){
   const card=$('#tax-payments');if(!card)return;const year=profileYear(profile(),today());
@@ -186,12 +235,74 @@ export function createTaxViews({getState,money,esc,icon,save=null,render=()=>{},
    store(st=>{st.taxPayments=[...(st.taxPayments||[]).filter(p=>p.id!==payment.id),payment];},old?'Tax payment updated':'Tax payment recorded',old?'Payment updated':`Recorded ${money(amount)} paid on ${fmtDate(v.paidOn)}`);
   };
  }
+ function bindView(){
+  document.querySelectorAll('[data-tax-view]').forEach(el=>el.onclick=()=>{if(view===el.dataset.taxView)return;view=el.dataset.taxView;invoiceForm=null;render();$(`#tax-view-${view}`)?.focus();});
+  const tabs=[...document.querySelectorAll('.tax-page-tabs [data-tax-view]')];
+  tabs.forEach((el,i)=>el.onkeydown=e=>{if(!['ArrowLeft','ArrowRight','Home','End'].includes(e.key))return;e.preventDefault();tabs[e.key==='Home'?0:e.key==='End'?tabs.length-1:(i+(e.key==='ArrowRight'?1:-1)+tabs.length)%tabs.length].click();});
+ }
+ const isDay=v=>/^\d{4}-\d{2}-\d{2}$/.test(v||'')&&!Number.isNaN(Date.parse(v+'T00:00:00Z'));
+ const nextMonth=m=>{const y=+m.slice(0,4),n=+m.slice(5,7);return n===12?`${y+1}-01`:`${y}-${String(n+1).padStart(2,'0')}`;};
+ function refuse(form,name,message){const el=form.querySelector(`[name="${name}"]`);el?.setAttribute('aria-invalid','true');el?.focus();toast(message);}
+ function bindIncome(){
+  const year=profileYear(profile(),today()),st=()=>getState();
+  document.querySelectorAll('[data-rate-remove]').forEach(el=>el.onclick=()=>store(s=>{s.rates=(s.rates||[]).filter(r=>r.id!==el.dataset.rateRemove);},'Hourly rate removed','Rate removed. Undo with Ctrl+Z.'));
+  const rateForm=$('#tax-rate-form');
+  if(rateForm)rateForm.onsubmit=e=>{
+   e.preventDefault();rateForm.querySelectorAll('[aria-invalid]').forEach(el=>el.removeAttribute('aria-invalid'));const v=Object.fromEntries(new FormData(rateForm));
+   if(!isDay(v.effectiveFrom))return refuse(rateForm,'effectiveFrom','Enter the date the rate starts.');
+   const cents=parse(v.rate,100);if(!cents||cents>1e7)return refuse(rateForm,'rate','Enter the hourly rate in dollars, above zero.');
+   const note=String(v.note||'').trim();if(/[A-Z]{5}[0-9]{4}[A-Z]/i.test(note))return refuse(rateForm,'note','A note can’t hold a PAN.');
+   if((st().rates||[]).some(r=>r.effectiveFrom===v.effectiveFrom))return refuse(rateForm,'effectiveFrom',`A rate already starts on ${fmtDate(v.effectiveFrom)}. Remove it first.`);
+   const rate={id:crypto.randomUUID(),effectiveFrom:v.effectiveFrom,centsPerHour:cents,...(note?{note}:{})};let moved=false;
+   store(s=>{
+    // The first rate you add brings over the rate (and raise) from your assumptions, so nothing is lost.
+    if(!s.rates?.length){const sc=s.taxProfile?.scenario||{},from=[];if(sc.centsPerHour)from.push({id:crypto.randomUUID(),effectiveFrom:`${year}-04-01`,centsPerHour:sc.centsPerHour,note:'From your assumptions'});
+     if(sc.raise?.centsPerHour&&sc.raise.from)from.push({id:crypto.randomUUID(),effectiveFrom:sc.raise.from,centsPerHour:sc.raise.centsPerHour,note:'From your assumptions'});
+     s.rates=from.filter(r=>r.effectiveFrom!==rate.effectiveFrom);if(sc.centsPerHour||sc.raise){const {centsPerHour,raise,...rest}=sc;s.taxProfile={...s.taxProfile,scenario:rest};moved=true;}}
+    s.rates=[...(s.rates||[]),rate];
+   },'Hourly rate added',`${rateLabel(cents)} from ${fmtDate(v.effectiveFrom)}`,()=>{if(moved&&draft?.scenario){delete draft.scenario.centsPerHour;delete draft.scenario.raise;}});
+  };
+  const find=id=>(st().invoices||[]).find(v=>v.id===id);
+  const open=values=>{invoiceForm=values;render();$('#tax-inv-form [name="period"]')?.focus();};
+  $('#tax-inv-new')?.addEventListener('click',()=>{const last=[...(st().invoices||[])].sort((a,b)=>a.period<b.period?1:-1)[0];open({values:invoiceDraft(st(),{period:last?nextMonth(last.period):today().slice(0,7),today:today()})});});
+  document.querySelectorAll('[data-inv-edit]').forEach(el=>el.onclick=()=>{const v=find(el.dataset.invEdit);if(v)open({id:v.id,values:{...v}});});
+  document.querySelectorAll('[data-inv-paid]').forEach(el=>el.onclick=()=>{const v=find(el.dataset.invPaid);if(v)open({id:v.id,values:{...v,status:'paid',paidOn:today()>v.issuedOn?today():v.issuedOn,paidCents:v.amountCents}});});
+  document.querySelectorAll('[data-inv-sent]').forEach(el=>el.onclick=()=>{const v=find(el.dataset.invSent);if(v)store(s=>{s.invoices=s.invoices.map(x=>x.id===v.id?{...x,status:'sent'}:x);},'Invoice sent',`Invoice ${v.number} marked as sent`);});
+  document.querySelectorAll('[data-inv-remove]').forEach(el=>el.onclick=()=>{const v=find(el.dataset.invRemove);if(v)store(s=>{s.invoices=s.invoices.filter(x=>x.id!==v.id);},'Invoice removed',`Invoice ${v.number} removed. Undo with Ctrl+Z.`);});
+  const form=$('#tax-inv-form');if(!form)return;
+  const f=name=>form.querySelector(`[name="${name}"]`),amount=()=>{const h=parse(f('hours').value,100),r=parse(f('rate').value,100);$('#tax-inv-amount').innerHTML=`Amount: <b>${h&&r?usd(invoiceAmount(h,r)):'—'}</b>`;};
+  f('rate').addEventListener('input',()=>{form.dataset.rateEdited='1';amount();});f('hours').addEventListener('input',amount);f('dueOn').addEventListener('input',()=>{form.dataset.dueEdited='1';});
+  // A new month takes the rate in force on its 1st, unless you typed a rate yourself.
+  const both=(el,fn)=>{el.addEventListener('input',fn);el.addEventListener('change',fn);};
+  both(f('period'),()=>{if(form.dataset.rateEdited||!/^\d{4}-\d{2}$/.test(f('period').value))return;const r=rateOn(effectiveRates(st()),f('period').value+'-01');if(r){f('rate').value=show(r,100);amount();}});
+  both(f('issuedOn'),()=>{if(!form.dataset.dueEdited&&isDay(f('issuedOn').value))f('dueOn').value=addDays(f('issuedOn').value,paymentTermDays);});
+  both(f('status'),()=>{const paid=f('status').value==='paid';form.querySelectorAll('.tax-inv-paid').forEach(el=>el.hidden=!paid);if(paid&&!f('paidOn').value)f('paidOn').value=today();});
+  $('#tax-inv-cancel').onclick=()=>{invoiceForm=null;render();};
+  form.onsubmit=e=>{
+   e.preventDefault();form.querySelectorAll('[aria-invalid]').forEach(el=>el.removeAttribute('aria-invalid'));const v=Object.fromEntries(new FormData(form)),id=invoiceForm.id||crypto.randomUUID();
+   if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(v.period||''))return refuse(form,'period','Choose the month the invoice is for.');
+   const number=String(v.number||'').trim();if(!/^[A-Za-z0-9/-]{1,30}$/.test(number))return refuse(form,'number','Use up to 30 letters, digits, dashes or slashes for the invoice number.');
+   if((st().invoices||[]).some(x=>x.id!==id&&x.number.toLowerCase()===number.toLowerCase()))return refuse(form,'number',`Invoice number ${number} is already used.`);
+   const hours=parse(v.hours,100);if(!hours||hours>74400)return refuse(form,'hours','Enter the hours worked, above zero.');
+   const rate=parse(v.rate,100);if(!rate||rate>1e7)return refuse(form,'rate','Enter the hourly rate in dollars, above zero.');
+   if(!isDay(v.issuedOn))return refuse(form,'issuedOn','Enter the date the invoice was issued.');
+   if(!isDay(v.dueOn)||v.dueOn<v.issuedOn)return refuse(form,'dueOn','The due date can’t be before the issue date.');
+   const paid=v.status==='paid',received=paid?parse(v.paid,100):undefined;
+   if(paid&&(!isDay(v.paidOn)||v.paidOn<v.issuedOn))return refuse(form,'paidOn','Enter the date it was paid, on or after the issue date.');
+   if(paid&&received===null)return refuse(form,'paid','Enter the amount received in dollars, or leave it empty for the full amount.');
+   const services=String(v.services||'').trim();if(/[A-Z]{5}[0-9]{4}[A-Z]/i.test(services))return refuse(form,'services','Services can’t hold a PAN.');
+   const invoice={id,number,period:v.period,hours,centsPerHour:rate,amountCents:invoiceAmount(hours,rate),issuedOn:v.issuedOn,dueOn:v.dueOn,status:['draft','sent','paid'].includes(v.status)?v.status:'draft',
+    ...(paid?{paidOn:v.paidOn,...(received?{paidCents:received}:{})}:{}),...(services?{services}:{})};
+   store(s=>{s.invoices=[...(s.invoices||[]).filter(x=>x.id!==id),invoice];},invoiceForm.id?'Invoice updated':'Invoice added',invoiceForm.id?`Invoice ${number} saved`:`Invoice ${number} added`);
+  };
+ }
  function bind(){
+  bindView();if(view==='income'){bindIncome();return;}
   bindPayments();
   const f=$('#tax-form');if(!f)return;bindInputs(f);f.onsubmit=submit;
   const discard=$('#tax-discard');if(discard)discard.onclick=e=>{e.preventDefault();draft=null;tab=null;render();};
   bindResults();
  }
- function leave(){if(busy)return false;if(dirty()&&!confirm('Discard your unsaved tax assumptions?'))return false;draft=null;tab=null;editing=null;return true;}
+ function leave(){if(busy)return false;if(dirty()&&!confirm('Discard your unsaved tax assumptions?'))return false;draft=null;tab=null;editing=null;invoiceForm=null;return true;}
  return {page,bind,leave,dirty};
 }

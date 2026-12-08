@@ -585,3 +585,12 @@ tr.selected td:first-child{box-shadow:inset 3px 0 0 var(--accent-ink)}
 .tax-payments .report-label{padding:16px 23px 6px}
 @media(max-width:580px){.tax-page .report-line{flex-wrap:wrap}.tax-line-actions{width:100%;justify-content:flex-start}.tax-pay-form .form-grid{grid-template-columns:1fr 1fr}}
 @media(max-width:580px){.tax-schedule .tax-share{display:none}.tax-schedule table th,.tax-schedule table td{padding:10px 8px}.tax-schedule th:first-child,.tax-schedule td:first-child{padding-left:14px}.tax-schedule .tax-status{white-space:normal;min-width:88px}}
+/* Tax page tabs (Estimate · Income), hourly rates and invoices. */
+.tax-page-tabs{padding:0;margin:0 0 22px}.tax-page-tabs button{font-size:0.875rem}
+.tax-rate-note{margin:0;display:flex;align-items:center;gap:10px;flex-wrap:wrap;color:var(--text-2);font-size:0.75rem}.tax-rate-note .btn{padding:6px 10px;font-size:0.6875rem}
+.tax-invoices table td{padding:12px 22px;border-bottom:1px solid var(--border);font-size:0.75rem}.tax-invoices td .pill{white-space:nowrap}
+.tax-inv-amount{margin:12px 0 0;font-size:0.8125rem;color:var(--text-2)}.tax-inv-amount b{color:var(--text)}
+.tax-pay-form textarea.input{width:100%;resize:vertical;font:inherit}
+@media(max-width:580px){.tax-invoices .tax-sec{display:none}.tax-invoices table th,.tax-invoices table td{padding:10px 8px}.tax-invoices td:first-child,.tax-invoices th:first-child{padding-left:14px}.tax-invoices .tax-line-actions{flex-wrap:wrap;justify-content:flex-start}}
+.tax-inv-list{display:none}
+@media(max-width:580px){.tax-invoices .table-wrap{display:none}.tax-inv-list{display:block}.tax-inv-item{padding:14px;border-bottom:1px solid var(--border);display:grid;gap:8px;font-size:0.75rem}.tax-inv-top{display:flex;justify-content:space-between;gap:10px;color:var(--text)}.tax-inv-meta{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.tax-inv-item .tax-line-actions{justify-content:flex-start;width:auto}}

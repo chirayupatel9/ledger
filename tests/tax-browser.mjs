@@ -83,16 +83,58 @@ try{
  assert.deepEqual(state.taxPayments.map(p=>[p.paidOn,p.amountPaise,p.kind,p.transactionId]),[['2026-06-10',33000000,'advance','tax-jun']]);
  assert.deepEqual(state.taxProfile.notPayments,['tax-sep']);assert.equal(state.taxProfile.scenario.raise.centsPerHour,5500,'the assumptions are untouched');
 
- // 7. A save from an older tab that has neither taxProfile nor taxPayments keeps both.
- data=await get();const {taxProfile,taxPayments,...older}=data.state;
- assert.equal((await context.request.put(base+'/api/ledger',{headers:{Origin:base},data:{state:older,revision:data.revision,action:'Older tab'}})).status(),200);
- state=(await get()).state;assert.deepEqual([state.taxProfile,state.taxPayments],[taxProfile,taxPayments]);
+ // 7. Income: the rate history. The first rate you add brings over the $45 and the $55 raise from the assumptions, so
+ // the estimate does not move; a $60 rate from 1 March changes only March (₹28,38,260); removing it puts it back.
+ await page.locator('#tax-view-income').click();const rateCard=page.locator('#tax-rates'),rateForm=page.locator('#tax-rate-form');
+ await rateCard.getByText(/Your assumptions use \$45\/hr, then \$55\/hr from 01 Jan 2027/).waitFor();
+ await rateForm.locator('[name="effectiveFrom"]').fill('2027-01-01');await rateForm.locator('[name="rate"]').fill('55');await rateForm.locator('[name="note"]').fill('Raise agreed');
+ await rateForm.locator('#tax-rate-save').click();await toast.getByText('$55/hr from 01 Jan 2027').waitFor();
+ state=(await get()).state;
+ assert.deepEqual(state.rates.map(r=>[r.effectiveFrom,r.centsPerHour,r.note]),[['2026-04-01',4500,'From your assumptions'],['2027-01-01',5500,'Raise agreed']]);
+ assert.equal('centsPerHour' in state.taxProfile.scenario||'raise' in state.taxProfile.scenario,false,'the assumptions’ rate moved to the history');
+ await rateForm.locator('[name="effectiveFrom"]').fill('2027-01-01');await rateForm.locator('[name="rate"]').fill('50');await rateForm.locator('#tax-rate-save').click();await toast.getByText(/already starts on 01 Jan 2027/).waitFor();
+ await rateForm.locator('[name="effectiveFrom"]').fill('2027-03-01');await rateForm.locator('[name="rate"]').fill('60');await rateForm.locator('#tax-rate-save').click();await toast.getByText('$60/hr from 01 Mar 2027').waitFor();
+ await page.locator('#tax-view-estimate').click();await results.locator('.metric-value',{hasText:'₹28,38,260'}).waitFor();
+ assert.match(await page.locator('#tax-form').innerText(),/from your rate history \(3 rates\)/);
+ await page.locator('#tax-view-estimate').press('ArrowRight');await rateCard.waitFor();
+ await rateCard.getByRole('button',{name:'Remove the rate from 01 Mar 2027'}).click();await toast.getByText(/Rate removed/).waitFor();
+ await page.locator('#tax-view-estimate').click();await results.locator('.metric-value',{hasText:'₹28,05,660'}).waitFor();
 
- // 8. Phone: the page fits, the tabs work by touch and the payments card fits.
+ // 8. Income: a January invoice, pre-filled at the $55 rate in force on 1 January and due 30 days after issue; a used
+ // number is refused; it is sent, paid with $10 lost to bank fees, then edited to 172.5 hours ($9,487.50).
+ await page.locator('#tax-view-income').click();const invoices=page.locator('#tax-invoices'),inv=page.locator('#tax-inv-form'),invRow=()=>invoices.locator('tbody tr',{hasText:'2026-001'});
+ await page.locator('#tax-inv-new').click();await inv.waitFor();
+ await inv.locator('[name="period"]').fill('2027-01');await inv.locator('[name="number"]').fill('2026-001');await inv.locator('[name="hours"]').fill('200');
+ assert.equal(await inv.locator('[name="rate"]').inputValue(),'55','the rate in force on 1 January');
+ await inv.locator('[name="issuedOn"]').fill('2027-01-31');assert.equal(await inv.locator('[name="dueOn"]').inputValue(),'2027-03-02','due 30 days later');
+ await inv.locator('#tax-inv-amount').getByText('$11,000.00').waitFor();
+ await inv.locator('#tax-inv-save').click();await toast.getByText('Invoice 2026-001 added').waitFor();await invRow().getByText('Draft').waitFor();
+ await page.locator('#tax-inv-new').click();await inv.locator('[name="number"]').fill('2026-001');await inv.locator('#tax-inv-save').click();await toast.getByText('Invoice number 2026-001 is already used.').waitFor();
+ await page.locator('#tax-inv-cancel').click();
+ await invRow().getByRole('button',{name:'Mark sent'}).click();await toast.getByText('Invoice 2026-001 marked as sent').waitFor();await invRow().getByText(/^(Sent|Overdue)$/).waitFor();
+ await invRow().getByRole('button',{name:'Mark paid'}).click();assert.equal(await inv.locator('[name="paid"]').inputValue(),'11000','the full amount by default');
+ await inv.locator('[name="paidOn"]').fill('2027-02-20');await inv.locator('[name="paid"]').fill('10990');await inv.locator('#tax-inv-save').click();await toast.getByText('Invoice 2026-001 saved').waitFor();
+ await invRow().getByText('Paid 20 Feb 2027').waitFor();
+ assert.match(await page.locator('.tax-page .metrics').innerText(),/Billed this year[\s\S]*?\$11,000\.00[\s\S]*Received[\s\S]*?\$10,990\.00[\s\S]*?\$10\.00 less than billed/);
+ await invRow().getByRole('button',{name:'Edit'}).click();await inv.locator('[name="hours"]').fill('172.5');await inv.locator('#tax-inv-amount').getByText('$9,487.50').waitFor();
+ await inv.locator('#tax-inv-save').click();await toast.getByText('Invoice 2026-001 saved').waitFor();
+ state=(await get()).state;
+ assert.deepEqual(state.invoices.map(v=>[v.number,v.period,v.hours,v.centsPerHour,v.amountCents,v.status,v.paidOn,v.paidCents,v.dueOn]),[['2026-001','2027-01',17250,5500,948750,'paid','2027-02-20',1099000,'2027-03-02']]);
+
+ // 9. A save from an older tab that knows none of the tax data keeps all of it; then the invoice is removed.
+ data=await get();const {taxProfile,taxPayments,rates:keptRates,invoices:keptInvoices,...older}=data.state;
+ assert.equal((await context.request.put(base+'/api/ledger',{headers:{Origin:base},data:{state:older,revision:data.revision,action:'Older tab'}})).status(),200);
+ state=(await get()).state;assert.deepEqual([state.taxProfile,state.taxPayments,state.rates,state.invoices],[taxProfile,taxPayments,keptRates,keptInvoices]);
+ await page.reload();await page.locator('#tax-view-income').click();await invRow().getByRole('button',{name:'Remove invoice 2026-001'}).click();await toast.getByText(/Invoice 2026-001 removed/).waitFor();
+ await invoices.getByText('No invoices yet for this year.').waitFor();
+
+ // 10. Phone: the page fits, the tabs work by touch, and the payments card and Income tab fit.
  const phone=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true,storageState:await context.storageState()}),p=await phone.newPage();
  p.on('pageerror',e=>problems.push('phone pageerror: '+e.message));
  await p.goto(base+'/tax');await p.locator('#tax-results .metrics').waitFor();await p.locator('#tax-tab-old').tap();await p.locator('#tax-tab-old[aria-selected="true"]').waitFor();await p.locator('#tax-payments').scrollIntoViewIfNeeded();
+ assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'the estimate fits a phone');
+ await p.locator('#tax-view-income').tap();await p.locator('#tax-rates').waitFor();
  assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'fits a phone');
  assert.deepEqual(problems,[]);
- console.log('PASS: tax page (nav, empty prompt, handoff case ₹26,10,040, warnings, focus kept, $55 raise from January only, bad number refused, old-regime tab with capped 80C, keyboard tabs, save and reload, tax payments recorded from the bank, dismissed, added with a PAN refused, edited and removed, shortfalls and interest, older-tab save keeps assumptions and payments), phone layout, no CSP violations.');
+ console.log('PASS: tax page (nav, empty prompt, handoff case ₹26,10,040, warnings, focus kept, $55 raise from January only, bad number refused, old-regime tab with capped 80C, keyboard tabs, save and reload, tax payments recorded from the bank, dismissed, added with a PAN refused, edited and removed, shortfalls and interest, rate history (assumptions’ rate brought over, same-date rate refused, a later rate changes only its months, removed), invoices (pre-filled rate and due date, used number refused, sent, paid after fees, edited, removed), older-tab save keeps all tax data), phone layout, no CSP violations.');
 }finally{await browser.close();if(created)await remove().catch(()=>{});}
