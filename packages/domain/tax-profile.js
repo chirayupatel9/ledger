@@ -1,7 +1,7 @@
 // The Tax page's estimate: your assumptions (taxProfile in the ledger) run through the engine in income-tax.js.
 // Pure: amounts are integer paise (INR) or cents (USD), hours are stored × 100, rateE4 is rupees per dollar × 10,000,
 // and today is passed in. Every figure is an estimate, not tax advice.
-import {project,compareRegimes,advanceTaxSchedule} from './income-tax.js';
+import {project,compareRegimes,advanceTaxSchedule,rateOn} from './income-tax.js';
 import {taxRules} from './tax-rules.js';
 import {taxTagFor} from './tax.js';
 import {remittanceSummary,yearRemittances} from './remittances.js';
@@ -44,13 +44,14 @@ export function yearActuals(state,{year}){
 // replace the typed figure; the assets' depreciation replaces the typed one.
 export function taxEstimate(profile,{today,payments=[],rates=[],actuals=null}){
  const p=profile||{},year=profileYear(p,today);if(year===null)return {ready:false,year:null,missing:[]};
- const s=p.scenario||{},history=rates?.length?rates:scenarioRates(s);
- const missing=[['hoursPerMonth','hours a month',!s.hoursPerMonth],['centsPerHour','hourly rate',!history.length],['rateE4','exchange rate',!s.rateE4]].filter(([,,gone])=>gone).map(([,label])=>label);
- if(missing.length)return {ready:false,year,missing};
- const method=p.method||'actual',regime=p.regime||'new',last=`${year+1}-03`,a=actuals||{};
+ const s=p.scenario||{},history=rates?.length?rates:scenarioRates(s),method=p.method||'actual',regime=p.regime||'new',last=`${year+1}-03`,a=actuals||{};
  let fromMonth=startMonth(s,year,today);if(a.receipts?.through&&shiftMonth(a.receipts.through,1)>fromMonth)fromMonth=shiftMonth(a.receipts.through,1);
  // Every month already paid for: nothing left to project (March is projected at no hours).
  const done=fromMonth>last;if(done)fromMonth=last;
+ // Every projected month needs a rate: a history that starts later than the first one is asked to start earlier.
+ const noRate=!history.length?'hourly rate':!done&&rateOn(history,fromMonth+'-01')===null?`hourly rate for ${new Date(fromMonth+'-15T00:00:00Z').toLocaleDateString('en-IN',{timeZone:'UTC',month:'long',year:'numeric'})}`:null;
+ const missing=[['hoursPerMonth','hours a month',!s.hoursPerMonth],['centsPerHour',noRate,!!noRate],['rateE4','exchange rate',!s.rateE4]].filter(([,,gone])=>gone).map(([,label])=>label);
+ if(missing.length)return {ready:false,year,missing};
  const left=done?0:monthsFrom(fromMonth,last),expenses=a.expenses?a.expenses.amount+Math.round((s.expensesPaise||0)*left/12):s.expensesPaise||0;
  const base={year,fromMonth,hoursPerMonth:done?0:s.hoursPerMonth/100,rates:history,rateE4:s.rateE4,receiptsYtd:a.receipts?a.receipts.amount:s.receiptsYtdPaise||0,expenses,depreciation:a.depreciation?a.depreciation.amount:s.depreciationPaise||0};
  const sources={receipts:a.receipts?'recorded':'typed',expenses:a.expenses?'recorded':'typed',depreciation:a.depreciation?'recorded':'typed',monthsLeft:left};

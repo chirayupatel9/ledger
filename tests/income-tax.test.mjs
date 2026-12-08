@@ -56,7 +56,10 @@ test('profit: actual method, and the presumptive limits',()=>{
  assert.deepEqual(businessProfit({receipts:r(7000000),method:'presumptive'}),{method:'presumptive',eligible:true,profit:r(3500000)});
  assert.equal(businessProfit({receipts:r(7500000),method:'presumptive'}).eligible,true,'₹75L exactly is within the limit');
  const over=businessProfit({receipts:r(7500100),method:'presumptive'});assert.equal(over.eligible,false);assert.match(over.reason,/75,00,000/);
- assert.equal(businessProfit({receipts:r(1000000),cashReceipts:r(60000),method:'presumptive'}).eligible,false,'more than 5% in cash');
+ assert.deepEqual(businessProfit({receipts:r(1000000),cashReceipts:r(60000),method:'presumptive'}),{method:'presumptive',eligible:true,profit:r(500000)},'more than 5% in cash: still presumptive up to ₹50L');
+ const cash=businessProfit({receipts:r(6000000),cashReceipts:r(600000),method:'presumptive'});
+ assert.equal(cash.eligible,false,'₹60L with 10% in cash is above the ₹50L limit');assert.match(cash.reason,/₹50,00,000, the presumptive limit when cash is over 5%/);
+ assert.equal(businessProfit({receipts:r(6000000),cashReceipts:r(300000),method:'presumptive'}).eligible,true,'₹60L with 5% in cash: the ₹75L limit');
 });
 
 test('threshold warnings at ₹50L (audit) and ₹75L (presumptive)',()=>{
@@ -91,6 +94,7 @@ test('rate history is not retroactive, and the projection uses each month’s ra
  const flat=project({fromMonth:'2026-05',hoursPerMonth:200,centsPerHour:4500,rateE4:950000,expenses:r(400000)});
  assert.deepEqual([flat.months[0].usd,flat.months[0].inr,flat.receipts,flat.profit.profit,flat.tax.total],[900000,r(855000),r(9405000),r(9005000),r(2610040)],'$9,000 a month at ₹95: the handoff’s ≈₹94L and ≈₹26L');
  assert.deepEqual(flat.thresholds.map(t=>t.level),['approaching','approaching']);
+ for(const fromMonth of [undefined,'2026-4','2027-04','2026-03'])assert.throws(()=>project({fromMonth,hoursPerMonth:200,centsPerHour:4500,rateE4:950000}),/inside the tax year/,String(fromMonth));
  const raised=project({fromMonth:'2026-05',hoursPerMonth:200,centsPerHour:5500,rateE4:950000,expenses:r(400000)});
  assert.deepEqual([raised.receipts,raised.tax.total],[r(11495000),r(3478570)],'all 11 months at $55: ≈₹1.15Cr receipts and ≈₹35L tax');
  const later=project({fromMonth:'2026-12',hoursPerMonth:200,centsPerHour:4500,rateE4:950000,receiptsYtd:r(5985000)});
