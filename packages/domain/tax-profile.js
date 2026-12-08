@@ -4,6 +4,9 @@
 import {project,compareRegimes,advanceTaxSchedule} from './income-tax.js';
 import {taxRules} from './tax-rules.js';
 import {taxTagFor} from './tax.js';
+import {remittanceSummary,yearRemittances} from './remittances.js';
+import {businessExpenses} from './business.js';
+import {depreciationSchedule} from './depreciation.js';
 
 // The tax year a date falls in, by the year it starts (1 April).
 export const taxYearOf=date=>Number(date.slice(0,4))-(date.slice(5,7)<'04'?1:0);
@@ -23,19 +26,39 @@ export function startMonth(scenario,year,today){
 // Recorded payments in the tax year, oldest first. Only advance tax counts towards the instalments.
 export const yearPayments=(payments,year)=>(payments||[]).filter(p=>p.paidOn>=`${year}-04-01`&&p.paidOn<=`${year+1}-03-31`).sort((a,b)=>a.paidOn<b.paidOn?-1:a.paidOn>b.paidOn?1:0);
 
+const shiftMonth=(m,by)=>{const d=new Date(Date.UTC(+m.slice(0,4),+m.slice(5,7)-1+by,1));return d.toISOString().slice(0,7);};
+const monthsFrom=(from,last)=>from>last?0:(+last.slice(0,4)-+from.slice(0,4))*12+(+last.slice(5,7))-(+from.slice(5,7))+1;
+// What the rest of the page has recorded for the year, each null until there is something: client transfers from
+// abroad (gross, and the last month of work they paid for: the invoices they cover, else the month before the credit),
+// business expenses with transfer fees, and depreciation from the assets.
+export function yearActuals(state,{year}){
+ const s=state||{},rem=remittanceSummary(s,{year}),client=yearRemittances(s.remittances,year).filter(r=>r.kind==='client'),periods=new Map((s.invoices||[]).map(v=>[v.id,v.period]));
+ const worked=client.flatMap(r=>r.invoiceIds?.length?r.invoiceIds.map(id=>periods.get(id)).filter(Boolean):[shiftMonth(r.creditedOn.slice(0,7),-1)]).sort();
+ const exp=businessExpenses(s,{year,fees:rem.fees}),dep=depreciationSchedule(s,{year});
+ return {receipts:client.length?{amount:rem.receipts,count:client.length,through:worked.at(-1)}:null,expenses:exp.heads.length?{amount:exp.total,count:exp.rows.length}:null,depreciation:dep.blocks.length?{amount:dep.total,count:(s.assets||[]).length}:null};
+}
+
 // rates: your rate history (state.rates). Without one, the rate and raise in the assumptions are used.
-export function taxEstimate(profile,{today,payments=[],rates=[]}){
+// actuals (yearActuals): when present, receipts recorded so far replace "received so far" and the projection starts
+// after the last month they paid for; recorded expenses plus the typed yearly figure for the months still to come
+// replace the typed figure; the assets' depreciation replaces the typed one.
+export function taxEstimate(profile,{today,payments=[],rates=[],actuals=null}){
  const p=profile||{},year=profileYear(p,today);if(year===null)return {ready:false,year:null,missing:[]};
  const s=p.scenario||{},history=rates?.length?rates:scenarioRates(s);
  const missing=[['hoursPerMonth','hours a month',!s.hoursPerMonth],['centsPerHour','hourly rate',!history.length],['rateE4','exchange rate',!s.rateE4]].filter(([,,gone])=>gone).map(([,label])=>label);
  if(missing.length)return {ready:false,year,missing};
- const method=p.method||'actual',regime=p.regime||'new',fromMonth=startMonth(s,year,today);
- const base={year,fromMonth,hoursPerMonth:s.hoursPerMonth/100,rates:history,rateE4:s.rateE4,receiptsYtd:s.receiptsYtdPaise||0,expenses:s.expensesPaise||0,depreciation:s.depreciationPaise||0};
+ const method=p.method||'actual',regime=p.regime||'new',last=`${year+1}-03`,a=actuals||{};
+ let fromMonth=startMonth(s,year,today);if(a.receipts?.through&&shiftMonth(a.receipts.through,1)>fromMonth)fromMonth=shiftMonth(a.receipts.through,1);
+ // Every month already paid for: nothing left to project (March is projected at no hours).
+ const done=fromMonth>last;if(done)fromMonth=last;
+ const left=done?0:monthsFrom(fromMonth,last),expenses=a.expenses?a.expenses.amount+Math.round((s.expensesPaise||0)*left/12):s.expensesPaise||0;
+ const base={year,fromMonth,hoursPerMonth:done?0:s.hoursPerMonth/100,rates:history,rateE4:s.rateE4,receiptsYtd:a.receipts?a.receipts.amount:s.receiptsYtdPaise||0,expenses,depreciation:a.depreciation?a.depreciation.amount:s.depreciationPaise||0};
+ const sources={receipts:a.receipts?'recorded':'typed',expenses:a.expenses?'recorded':'typed',depreciation:a.depreciation?'recorded':'typed',monthsLeft:left};
  let projection=project({...base,method}),fallback=null;
  // Presumptive taxation is not available above its limits: say why and use actual profit instead.
  if(!projection.profit.eligible){fallback=projection.profit.reason;projection=project({...base,method:'actual'});}
  const regimes=compareRegimes({income:projection.profit.profit,deductions:p.oldRegime||{},year}),tax=regimes[regime].total;
- return {ready:true,year,method:fallback?'actual':method,fallback,regime,projection,regimes,tax,schedule:advanceTaxSchedule({tax,today,year,payments:yearPayments(payments,year).filter(x=>x.kind==='advance').map(x=>({date:x.paidOn,amount:x.amountPaise}))}),thresholds:projection.thresholds};
+ return {ready:true,year,method:fallback?'actual':method,fallback,regime,projection,regimes,tax,sources,actuals:a,schedule:advanceTaxSchedule({tax,today,year,payments:yearPayments(payments,year).filter(x=>x.kind==='advance').map(x=>({date:x.paidOn,amount:x.amountPaise}))}),thresholds:projection.thresholds};
 }
 
 // Income tax paid from your bank this year that is not recorded yet: debits tagged (or suggested as) tax paid, not

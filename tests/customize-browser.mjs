@@ -24,7 +24,7 @@ try{
  await page.goto(base+'/');await page.locator('.board').waitFor();assert.equal((await order())[0],'insights','default order');
  await page.locator('[data-action="customize-dashboard"]').click();await modal.locator('#customize-list').waitFor();
  await modal.locator('[data-customize="savingsTrend"] input[type="checkbox"]').uncheck();
- for(let i=0;i<4;i++)await modal.locator('[data-customize="upcoming"] [data-by="-1"]').click();
+ for(let i=0;i<5;i++)await modal.locator('[data-customize="upcoming"] [data-by="-1"]').click(); // past Tax estimate, Net worth, Where it all goes, Money in and What changed
  assert.equal(await modal.locator('#customize-list li').first().getAttribute('data-customize'),'upcoming');
  await modal.locator('#customize-save').click();await toast.getByText('Dashboard layout saved').waitFor();
  await page.reload();await page.locator('.board').waitFor();assert.equal((await order())[0],'upcoming','kept after a reload');assert.equal(await page.locator('#savings-trend-card').count(),0);

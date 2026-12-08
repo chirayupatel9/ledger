@@ -225,7 +225,21 @@ try{
  assert.deepEqual((await get()).state.assets,keptAssets,'an older tab keeps the assets');
  await page.reload();await page.locator('#tax-view-assets').click();await page.getByRole('button',{name:'Remove Desk chair'}).click();await toast.getByText(/Desk chair removed/).waitFor();
 
- // 13. Phone: the page fits, the tabs work by touch, and the payments card and Income tab fit.
+ // 13. The estimate now uses what the tabs recorded: the Wise transfer (October's work) replaces "received so far", so the
+ // projection starts in November; depreciation comes from the assets (₹20,000 + ₹36,000). The Overview shows a tax card,
+ // and the old-regime Tax-saving progress card is gone because you file under the new regime.
+ await page.locator('#tax-view-estimate').click();const taxForm=page.locator('#tax-form');
+ await taxForm.getByText(/₹8,56,111 from 1 client transfer, for work through Oct 2026\./).waitFor();await taxForm.getByText(/₹56,000 from your 1 asset and opening values\./).waitFor();
+ assert.equal(await field('scenario.receiptsYtdPaise').count(),0,'no typed figure when one is recorded');
+ assert.match(await taxForm.innerText(),/recorded; this covers the months left/);
+ await page.locator('.tax-months summary').click();assert.equal(await page.locator('.tax-months tbody tr').first().locator('td').first().innerText(),'Nov 2026');
+ assert.match(await page.locator('#tax-results .metrics').innerText(),/Projected receipts[\s\S]*?₹8,56,111 so far \+ 5 months from Nov 2026/);
+ await page.locator('aside a[data-page="overview"]').click();const ov=page.locator('.tax-overview');await ov.waitFor();
+ assert.match(await ov.innerText(),/Tax estimate · 2026–27[\s\S]*Estimated tax[\s\S]*Next advance tax[\s\S]*Received so far[\s\S]*₹8,56,111[\s\S]*From 1 transfer recorded/);
+ assert.equal(await page.locator('[data-card="tax"]').count(),0,'no old-regime card under the new regime');
+ await ov.getByRole('button',{name:/Tax page/}).click();await page.waitForURL(base+'/tax');
+
+ // 14. Phone: the page fits, the tabs work by touch, and the payments card and Income tab fit.
  const phone=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true,storageState:await context.storageState()}),p=await phone.newPage();
  p.on('pageerror',e=>problems.push('phone pageerror: '+e.message));
  await p.goto(base+'/tax');await p.locator('#tax-results .metrics').waitFor();await p.locator('#tax-tab-old').tap();await p.locator('#tax-tab-old[aria-selected="true"]').waitFor();await p.locator('#tax-payments').scrollIntoViewIfNeeded();
@@ -236,6 +250,7 @@ try{
  assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'Receipts fits a phone');
  await p.locator('#tax-view-expenses').tap();await p.locator('#tax-expenses .tax-inv-item').first().waitFor();assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'Expenses fits a phone');
  await p.locator('#tax-view-assets').tap();await p.locator('#tax-assets .tax-inv-item').first().waitFor();assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'Assets fits a phone');
+ await p.goto(base+'/');await p.locator('.tax-overview').waitFor();assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'the Overview card fits a phone');
  assert.deepEqual(problems,[]);
- console.log('PASS: tax page (nav, empty prompt, handoff case ₹26,10,040, warnings, focus kept, $55 raise from January only, bad number refused, old-regime tab with capped 80C, keyboard tabs, save and reload, tax payments recorded from the bank, dismissed, added with a PAN refused, edited and removed, shortfalls and interest, rate history (assumptions’ rate brought over, same-date rate refused, a later rate changes only its months, removed), invoices (pre-filled rate and due date, used number refused, sent, paid after fees, edited, removed), transfers from abroad (a client payment with its FIRC copy, a PAN refused, own money as a transfer, the rate check, held abroad), business expenses (suggested from tags, changed, accepted, found by search, cash over ₹10,000 flagged, transfer fees, removed), assets (opening WDV, a bank purchase at half rate, a chair, never also an expense, kept by the assumptions and older tabs, removed), older-tab save keeps all tax data), phone layout, no CSP violations.');
+ console.log('PASS: tax page (nav, empty prompt, handoff case ₹26,10,040, warnings, focus kept, $55 raise from January only, bad number refused, old-regime tab with capped 80C, keyboard tabs, save and reload, tax payments recorded from the bank, dismissed, added with a PAN refused, edited and removed, shortfalls and interest, rate history (assumptions’ rate brought over, same-date rate refused, a later rate changes only its months, removed), invoices (pre-filled rate and due date, used number refused, sent, paid after fees, edited, removed), transfers from abroad (a client payment with its FIRC copy, a PAN refused, own money as a transfer, the rate check, held abroad), business expenses (suggested from tags, changed, accepted, found by search, cash over ₹10,000 flagged, transfer fees, removed), assets (opening WDV, a bank purchase at half rate, a chair, never also an expense, kept by the assumptions and older tabs, removed), recorded figures in the estimate and the Overview card, older-tab save keeps all tax data), phone layout, no CSP violations.');
 }finally{await browser.close();if(created)await remove().catch(()=>{});}
