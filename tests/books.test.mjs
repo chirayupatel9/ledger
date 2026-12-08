@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {parseCSV,guessMapping,mapRows,findPeriod,classify,categories,colors} from '../packages/domain/core.js';
-import {statementBalances,accountBooks,addDays} from '../packages/domain/books.js';
+import {statementBalances,accountBooks,addDays,statementOverlap} from '../packages/domain/books.js';
 import {taxTagFor,taxSummary,financialYear} from '../packages/domain/tax.js';
 import {validateLedger} from '../apps/api/dist/packages/domain/ledger-validation.js';
 import {readSpreadsheet} from '../apps/web/public/spreadsheet.js';
@@ -60,6 +60,37 @@ test('statements without confirmed periods only report long gaps',()=>{
  const tx=(id,s,date)=>({id,statementId:s,date,amount:-100,accountId:'a'});
  const state={statements:[{id:'s1',accountId:'a'},{id:'s2',accountId:'a'},{id:'s3',accountId:'a'}],transactions:[tx('1','s1','2026-04-03'),tx('2','s1','2026-04-28'),tx('3','s2','2026-05-02'),tx('4','s2','2026-05-29'),tx('5','s3','2026-07-02')]};
  const b=accountBooks(state,'a');assert.deepEqual(b.gaps,[{from:'2026-05-30',to:'2026-07-01'}]);assert.equal(b.status,'attention');
+});
+test('an overlapping statement finds rows already imported and is trimmed to the days not yet covered',()=>{
+ const tx=(id,date,amount,balance,description='x',statementId='oct')=>({id,statementId,date,amount,balance,description,accountId:'a'});
+ // October is imported: opening 10,000.00, closing 38,050.00.
+ const state={accounts:[{id:'a',name:'HDFC',type:'Savings'}],statements:[{id:'oct',accountId:'a',name:'oct.csv',from:'2026-10-01',to:'2026-10-31',opening:1000000,closing:3805000}],
+  transactions:[tx('1','2026-10-03',5000000,6000000),tx('2','2026-10-10',-45000,5955000),tx('3','2026-10-20',-2000000,3955000,'NEFT-RENT LANDLORD'),tx('4','2026-10-28',-150000,3805000,'BILLPAY ELECTRICITY')]};
+ // 15 Oct – 15 Nov from another export: the October rows read differently but carry the same running balances.
+ const row=(date,amount,balance,description='y')=>({date,amount,balance,description});
+ const nov=[row('2026-10-20',-2000000,3955000,'NEFT-RENT LANDLORD REF 88123'),row('2026-10-28',-150000,3805000,'BILLPAY ELECTRICITY BESCOM'),row('2026-11-03',5000000,8805000),row('2026-11-08',-80000,8725000)];
+ let o=statementOverlap(state,'a',nov,{from:'2026-10-15',to:'2026-11-15',opening:5955000,closing:8725000});
+ assert.deepEqual(o.matched,[true,true,false,false]);assert.deepEqual(o.overlaps.map(s=>s.id),['oct']);
+ // Starts the day after October ends, with October's closing balance carried from the file's own figures.
+ assert.deepEqual(o.trim,{from:'2026-11-01',to:'2026-11-15',opening:3805000,closing:8725000});
+ // Only the closing balance known: the opening is worked back from it.
+ assert.equal(statementOverlap(state,'a',nov,{from:'2026-10-15',to:'2026-11-15',closing:8725000}).trim.opening,3805000);
+ // Overlapping October's start: trimmed to end the day before, closing balance carried forward to that day.
+ const sep=[row('2026-09-20',-10000,1010000),row('2026-10-03',5000000,6000000)];
+ o=statementOverlap(state,'a',sep,{from:'2026-09-15',to:'2026-10-15',opening:1020000,closing:5955000});
+ assert.deepEqual(o.matched,[false,true]);assert.deepEqual(o.trim,{from:'2026-09-15',to:'2026-09-30',opening:1020000,closing:1010000});
+ // Spanning across October (new days on both sides): duplicates still found, but the statement keeps its period.
+ o=statementOverlap(state,'a',[...sep,...nov],{from:'2026-09-15',to:'2026-11-15',opening:1020000,closing:8725000});
+ assert.equal(o.trim,null);assert.deepEqual(o.matched,[false,true,true,true,false,false]);
+ // Entirely inside October: nothing to trim to.
+ assert.equal(statementOverlap(state,'a',nov.slice(0,2),{from:'2026-10-15',to:'2026-10-31'}).trim,null);
+ // No balance column: on a covered day the same date and amount is the same row, but not on a day nothing covers yet.
+ const bare=[row('2026-10-20',-2000000,undefined,'RENT'),row('2026-11-03',5000000,undefined)];
+ state.transactions.push(tx('5','2026-11-03',5000000,undefined,'SALARY','phone'));
+ assert.deepEqual(statementOverlap(state,'a',bare,{}).matched,[true,false]);
+ // Same day and amount but a different running balance is a different transaction; each existing row matches once.
+ assert.deepEqual(statementOverlap(state,'a',[row('2026-10-20',-2000000,1234500)],{}).matched,[false]);
+ assert.deepEqual(statementOverlap(state,'a',[row('2026-10-20',-2000000),row('2026-10-20',-2000000)],{}).matched,[true,false]);
 });
 test('investment accounts have no opening or closing balance: only coverage is checked',()=>{
  const mf={id:'mf',name:'Mutual funds',bank:'',type:'Investment',last4:'',currency:'INR',archived:false};

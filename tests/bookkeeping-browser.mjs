@@ -48,6 +48,15 @@ try{
  // Re-importing the same workbook is recognised as duplicates via date, narration, amount and running balance.
  await importFile({name:'hdfc-oct-again.xlsx',mimeType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',buffer:octoberWorkbook()});await page.locator('#map-next').click();
  assert.equal(await page.locator('[data-include]:checked').count(),0);assert.equal(await page.locator('#commit-import').isDisabled(),true);await page.getByRole('button',{name:'Close dialog'}).click();
+ // An overlapping 15 Oct – 15 Nov statement from another export (the narration differs): the October row is still found
+ // by its date, amount and running balance, and the statement is trimmed to the days not yet imported, with its opening
+ // balance carried from its own figures to October's closing. (Closed unsaved: step 3 needs November to be missing.)
+ await importFile({name:'hdfc-15oct-15nov.csv',mimeType:'text/csv',buffer:Buffer.from('Statement From : 15/10/26 To : 15/11/26\nDate,Narration,Chq./Ref.No.,Value Dt,Withdrawal Amt.,Deposit Amt.,Closing Balance\n15/10/26,Opening Balance,,,,,"46,749.50"\n31/10/26,UPI/SWIGGY/swiggy@icici/Payment,0004,31/10/26,500.00,,"46,249.50"\n03/11/26,SALARY ACME TECHNOLOGIES,0005,03/11/26,,"50,000.00","96,249.50"\n10/11/26,UPI-ZOMATO-zomato@hdfc,0006,10/11/26,"2,000.00",,"94,249.50"\n')});
+ await page.locator('#map-next').click();await page.locator('#commit-import').waitFor();
+ assert.equal(await page.locator('[data-include]').count(),3);assert.equal(await page.locator('[data-include]:checked').count(),2,'the October row is a duplicate');
+ assert.deepEqual([await page.locator('#st-from').inputValue(),await page.locator('#st-to').inputValue(),await page.locator('#st-opening').inputValue(),await page.locator('#st-closing').inputValue()],['2026-11-01','2026-11-15','46249.50','94249.50']);
+ await page.locator('#modal .notice').filter({hasText:'overlaps hdfc-oct.xlsx'}).waitFor();await page.locator('#reconcile-result .notice.success').waitFor();
+ await page.getByRole('button',{name:'Close dialog'}).click();
 
  // 2. A file with a missing row is caught before saving.
  await importFile({name:'broken.csv',mimeType:'text/csv',buffer:Buffer.from('Date,Narration,Debit,Credit,Balance\n01/09/2026,Opening Balance,,,"1,000.00"\n02/09/2026,TEA STALL,100.00,,900.00\n04/09/2026,BOOKS,100.00,,700.00\n')});
