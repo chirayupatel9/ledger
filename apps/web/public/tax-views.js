@@ -4,6 +4,7 @@ import {rulesFor} from './tax-rules.js';
 import {rateOn} from './income-tax.js';
 import {effectiveRates,invoiceDraft,invoiceSummary,invoiceAmount,addDays,paymentTermDays} from './contracting.js';
 import {toInr,feeInr,fxCheck,yearRemittances,linkedCredit,unmatchedCredits,remittanceSummary} from './remittances.js';
+import {businessHeads,paymentMethods,headLabel,allowable,suggestBusiness,businessSuggestions,businessExpenses,methodOf} from './business.js';
 import {fmtDate,istDate} from './format.js';
 import {btn,field,input,select,options} from './ui.js';
 // The Tax page: your assumptions for the year (hours, rate, a raise, the exchange rate, expenses and receipts so far),
@@ -16,10 +17,13 @@ export function createTaxViews({getState,money,esc,icon,save=null,render=()=>{},
  const saved=()=>getState().taxProfile||{};
  const profile=()=>draft||saved();
  // "Not this" on a suggested payment is saved at once, so it never makes the assumptions dirty.
- const assumed=p=>JSON.stringify({...p,notPayments:undefined,notRemittances:undefined});
+ // Lists of suggestions you dismissed are saved at once, so they never make the assumptions dirty.
+ const dismissed=['notPayments','notRemittances','notBusiness'];
+ const assumed=p=>JSON.stringify({...p,...Object.fromEntries(dismissed.map(k=>[k,undefined]))});
  const dirty=()=>!!draft&&assumed(draft)!==assumed(saved());
  let editing=null; // the id of the tax payment being edited
  let view='estimate',invoiceForm=null; // the page tab, and the invoice being added or edited ({id?, values})
+ let expenseForm=null,expenseQuery=''; // the payment whose business share is being set ({id, values}), and the search for one to add
  let remitForm=null,fileStatus=null; // the transfer being added or edited ({id?, values}), and whether stored files are encrypted
  const today=()=>istDate();
  const $=s=>document.querySelector(s);
@@ -226,12 +230,42 @@ export function createTaxViews({getState,money,esc,icon,save=null,render=()=>{},
    ${list.length?`<div class="table-wrap"><table><thead><tr><th>Credited</th><th>What it is</th><th class="amount">Dollars</th><th class="amount tax-sec">Rate</th><th class="amount tax-sec">Fee</th><th class="amount">Rupees credited</th><th class="tax-sec">FIRC</th><th></th></tr></thead><tbody>${rows}</tbody></table></div><div class="tax-inv-list">${items}</div>`:'<p class="insight">No transfers recorded for this year.</p>'}
    ${remitForm?remitFormHtml(year):''}</div>`;
  }
+ // Expenses: the business share of your payments, by head, from what you tagged in Transactions or add here.
+ const methodLabel=Object.fromEntries(paymentMethods.map(m=>[m.id,m.label]));
+ const pct=v=>`${v}%`;
+ function expenseFormHtml(){
+  const v=expenseForm.values,t=getState().transactions.find(x=>x.id===expenseForm.id);if(!t)return '';
+  return `<form class="settings-body tax-pay-form" id="tax-exp-form" novalidate><h3>Business share of ${esc(transactionLabel(t,getState().titleRules||[]).title)} <small class="sub">${fmtDate(t.date)} · ${money(-t.amount)}</small></h3><div class="form-grid">
+   ${field('Head',select({name:'head'},options(businessHeads.map(h=>({value:h.id,label:h.label})),v.head)))}${field('<span>Business share (%) <small class="sub">your real use</small></span>',input({type:'text',name:'pct',inputmode:'numeric',autocomplete:'off',required:true,value:String(v.pct)}))}
+   ${field('Paid by',select({name:'method'},options(paymentMethods.map(m=>({value:m.id,label:m.label})),v.method)))}${field('GST invoice',`<label class="check tax-check"><input type="checkbox" name="gst"${v.gst?' checked':''}> The bill has your GSTIN or is a tax invoice</label>`)}</div>
+   <p class="tax-inv-amount" id="tax-exp-amount" role="status">Allowable: <b>${money(Math.round(-t.amount*(v.pct||0)/100))}</b>${v.from==='payee'?' <small class="sub">· as you set for this payee before</small>':''}</p>
+   <div class="tax-actions">${btn('Save',{variant:'primary',type:'submit',id:'tax-exp-save'})}${btn('Cancel',{type:'button',id:'tax-exp-cancel'})}</div></form>`;
+ }
+ function expensesView(year){
+  const st=getState(),fees=remittanceSummary(st,{year}).fees,e=businessExpenses(st,{year,fees}),found=businessSuggestions(st,{year}),label=t=>esc(transactionLabel(t,st.titleRules||[]).title),limit=rulesFor(year).cashLimitPerPayeePerDay;
+  const q=expenseQuery.trim().toLowerCase(),matches=q.length<2?[]:st.transactions.filter(t=>t.amount<0&&!t.business&&t.date>=`${year}-04-01`&&t.date<=`${year+1}-03-31`&&`${t.description} ${transactionLabel(t,st.titleRules||[]).title} ${t.category}`.toLowerCase().includes(q)).sort((a,b)=>a.date<b.date?1:-1).slice(0,8);
+  const flagged=new Set(e.flags.flatMap(g=>g.transactions.map(t=>t.id)));
+  const actions=t=>`<span class="tax-line-actions">${btn('Edit',{data:{'exp-edit':t.id}})}${btn(icon('trash',13),{data:{'exp-remove':t.id},attrs:{'aria-label':`Not a business expense: ${transactionLabel(t,st.titleRules||[]).title} on ${fmtDate(t.date)}`}})}</span>`;
+  const cash=t=>flagged.has(t.id)?`<span class="tax-short">${icon('alert',12)} Cash over ₹${limit.toLocaleString('en-IN')}</span>`:'';
+  const rows=e.rows.map(t=>`<tr><td>${fmtDate(t.date)}</td><td>${label(t)}<br><small class="sub">${esc(headLabel(t.business.head))}</small>${cash(t)?`<br>${cash(t)}`:''}</td><td class="amount tax-sec">${money(-t.amount)}</td><td class="amount">${pct(t.business.pct)}</td><td class="tax-sec">${methodLabel[methodOf(t,st.accounts)]}${t.business.gst?' · GST':''}</td><td class="amount">${flagged.has(t.id)?money(0):money(allowable(t))}</td><td>${actions(t)}</td></tr>`).join('');
+  const items=e.rows.map(t=>`<div class="tax-inv-item"><div class="tax-inv-top"><span><b>${label(t)}</b> <small class="sub">${fmtDate(t.date)}</small></span><b>${flagged.has(t.id)?money(0):money(allowable(t))}</b></div><div class="tax-inv-meta">${cash(t)}<small class="sub">${esc(headLabel(t.business.head))} · ${pct(t.business.pct)} of ${money(-t.amount)} · ${methodLabel[methodOf(t,st.accounts)]}${t.business.gst?' · GST':''}</small></div>${actions(t)}</div>`).join('');
+  return `<div class="metrics">${metric('Allowable this year',money(e.total,true),'wallet',`${e.rows.length} payment${e.rows.length===1?'':'s'}${fees?' and transfer fees':''}`)}${metric('Paid in total',money(e.paid,true),'arrow','Before the business share')}
+    ${metric('Heads',String(e.heads.length),'folder',e.heads.slice(0,3).map(h=>esc(h.label.split(' (')[0])).join(', ')||'None yet')}${metric('Cash over the limit',String(e.flags.length),'alert',e.flags.length?`${money(e.blocked,true)} not allowed`:`No cash over ₹${limit.toLocaleString('en-IN')} to one payee in a day`,e.flags.length>0)}</div>
+   ${e.flags.length?`<div class="review-strip tax-warning">${icon('alert',18)}<div><b>Cash over ₹${limit.toLocaleString('en-IN')} to one payee in a day is not allowed as an expense.</b><p>${e.flags.map(g=>`${fmtDate(g.date)}: ${money(g.amount)} to ${label(g.transactions[0])}`).join('; ')}. Section 40A(3) of the 1961 Act; confirm the 2025-Act rule with your CA. Pay by bank, UPI or card instead.</p></div></div>`:''}
+   ${found.length?`<div class="card tax-found-card" id="tax-exp-found"><div class="table-toolbar"><div><h2>Tagged as business expenses</h2><p class="sub">Payments you tagged “Business expense” in Transactions. Accept the suggested head and share, change them, or say it’s not one.</p></div>${btn(`Accept all ${found.length}`,{variant:'primary',id:'tax-exp-accept-all'})}</div>
+    ${found.map(f=>`<div class="report-line tax-found"><span>${fmtDate(f.transaction.date)} · ${label(f.transaction)} <small class="sub">${esc(headLabel(f.head))} · ${pct(f.pct)}${f.from==='payee'?' · as before for this payee':''}</small></span><span class="tax-line-actions"><b>${money(-f.transaction.amount)}</b>${btn('Accept',{variant:'primary',data:{'exp-accept':f.transaction.id}})}${btn('Change',{data:{'exp-edit':f.transaction.id}})}${btn('Not this',{data:{'exp-skip':f.transaction.id}})}</span></div>`).join('')}</div>`:''}
+   <div class="card tax-invoices tax-expenses" id="tax-expenses"><div class="table-toolbar"><div><h2>Business expenses</h2><p class="sub">${esc(rulesFor(year).yearLabel)}. The share of each payment that is a cost of your work. Laptops and furniture are assets, depreciated instead.</p></div></div>
+    ${e.heads.length?`<div class="tax-exp-heads">${e.heads.map(h=>line(`${esc(h.label)} <small class="sub">${h.transferFees?`transfer fees from Receipts${h.count?` + ${h.count} payment${h.count===1?'':'s'}`:''}`:`${h.count} payment${h.count===1?'':'s'}`}${h.gst?` · ${h.gst} with GST invoice`:''}</small>`,money(h.allowable))).join('')}${line('<b>Allowable</b>',`<b>${money(e.total)}</b>`,'total')}</div>`:''}
+    ${e.rows.length?`<div class="table-wrap"><table><thead><tr><th>Date</th><th>Payee and head</th><th class="amount tax-sec">Paid</th><th class="amount">Share</th><th class="tax-sec">Paid by</th><th class="amount">Allowable</th><th></th></tr></thead><tbody>${rows}</tbody></table></div><div class="tax-inv-list">${items}</div>`:'<p class="insight">No business expenses yet for this year. Tag payments “Business expense” in Transactions, or find one below.</p>'}
+    ${expenseForm?expenseFormHtml():`<div class="settings-body tax-exp-search"><h3>Add a payment</h3>${field('Search this year’s payments',input({type:'search',id:'tax-exp-q',autocomplete:'off',placeholder:'e.g. broadband, github, ca fees',value:expenseQuery}))}
+     <div id="tax-exp-matches">${matches.map(t=>`<div class="report-line tax-found"><span>${fmtDate(t.date)} · ${label(t)} <small class="sub">${esc(t.category)}</small></span><span class="tax-line-actions"><b>${money(-t.amount)}</b>${btn('Add',{data:{'exp-edit':t.id}})}</span></div>`).join('')}${q.length>=2&&!matches.length?'<p class="sub">No payments match.</p>':''}</div></div>`}</div>`;
+ }
  function receiptsView(year){return `${remitMetrics(year)}${unmatchedCard(year)}${remitCard(year)}`;}
- function pageTabs(){return `<div class="tax-tabs tax-page-tabs" role="tablist" aria-label="Tax page">${[['estimate','Estimate'],['income','Income'],['receipts','Receipts']].map(([k,label])=>`<button type="button" role="tab" id="tax-view-${k}" aria-selected="${view===k}" tabindex="${view===k?0:-1}" data-tax-view="${k}">${label}</button>`).join('')}</div>`;}
+ function pageTabs(){return `<div class="tax-tabs tax-page-tabs" role="tablist" aria-label="Tax page">${[['estimate','Estimate'],['income','Income'],['receipts','Receipts'],['expenses','Expenses']].map(([k,label])=>`<button type="button" role="tab" id="tax-view-${k}" aria-selected="${view===k}" tabindex="${view===k?0:-1}" data-tax-view="${k}">${label}</button>`).join('')}</div>`;}
  function page(){
   const p=profile(),year=profileYear(p,today());
   return `<div class="tax-page"><div class="review-strip tax-disclaimer">${icon('alert',18)}<div><b>Estimates, not tax advice.</b><p>These figures follow ${esc(year?rulesFor(year).act:'the Income-tax Act')} as entered in Ledger. A CA has not confirmed them yet, so check with your CA before you pay or file. <span class="pill review">Unverified rules</span></p></div></div>
-   ${year===null?'':pageTabs()}${year!==null&&view==='income'?incomeView(year):year!==null&&view==='receipts'?receiptsView(year):`${year===null?'':assumptions(p,year)}<div id="tax-results">${results()}</div>${year===null?'':paymentsCard(year)}<div id="tax-months-wrap">${year===null?'':monthsBlock()}</div>`}</div>`;
+   ${year===null?'':pageTabs()}${year!==null&&view==='income'?incomeView(year):year!==null&&view==='receipts'?receiptsView(year):year!==null&&view==='expenses'?expensesView(year):`${year===null?'':assumptions(p,year)}<div id="tax-results">${results()}</div>${year===null?'':paymentsCard(year)}<div id="tax-months-wrap">${year===null?'':monthsBlock()}</div>`}</div>`;
  }
  // Typing refreshes the results without redrawing the form, so the field keeps focus.
  function refresh(){const r=$('#tax-results');if(!r)return;const focus=document.activeElement?.dataset?.tax,at=document.activeElement?.selectionStart;r.innerHTML=results();bindResults();const m=$('#tax-months-wrap');if(m)m.innerHTML=monthsBlock();
@@ -261,14 +295,14 @@ export function createTaxViews({getState,money,esc,icon,save=null,render=()=>{},
  async function submit(e){
   e?.preventDefault();if(!dirty()||busy||!save)return;busy=true;
   const s=getState(),before=s.taxProfile,year=profileYear(profile(),today());
-  const skipped=before?.notPayments,notRemit=before?.notRemittances;s.taxProfile={...structuredClone(draft),...(year?{year}:{}),notPayments:undefined,notRemittances:undefined,...(skipped?.length?{notPayments:skipped}:{}),...(notRemit?.length?{notRemittances:notRemit}:{})};
+  s.taxProfile={...structuredClone(draft),...(year?{year}:{})};for(const k of dismissed){delete s.taxProfile[k];if(before?.[k]?.length)s.taxProfile[k]=before[k];}
   try{if(await save('Tax assumptions updated')){draft=null;render();toast('Tax assumptions saved');}else if(getState().taxProfile===s.taxProfile){if(before===undefined)delete getState().taxProfile;else getState().taxProfile=before;}}
   finally{busy=false;refresh();}
  }
  // Payments are saved as soon as you record, edit or remove one. A failed save puts the ledger back (see save()).
  async function store(change,action,message,onSaved){
   if(busy||!save)return;busy=true;
-  try{change(getState());if(await save(action)){editing=null;invoiceForm=null;remitForm=null;onSaved?.();toast(message);}render();}finally{busy=false;}
+  try{change(getState());if(await save(action)){editing=null;invoiceForm=null;remitForm=null;expenseForm=null;onSaved?.();toast(message);}render();}finally{busy=false;}
  }
  function bindPayments(){
   const card=$('#tax-payments');if(!card)return;const year=profileYear(profile(),today());
@@ -295,7 +329,7 @@ export function createTaxViews({getState,money,esc,icon,save=null,render=()=>{},
   document.querySelectorAll('[data-tax-view]').forEach(el=>el.onclick=async()=>{if(view===el.dataset.taxView)return;
    // Whether a FIRC copy can be stored depends on the server's file encryption; ask once, before the tab is drawn.
    if(el.dataset.taxView==='receipts'&&fileStatus===null&&api)fileStatus=await api('/api/files/status').catch(()=>({keyConfigured:false}));
-   view=el.dataset.taxView;invoiceForm=null;remitForm=null;render();$(`#tax-view-${view}`)?.focus();});
+   view=el.dataset.taxView;invoiceForm=null;remitForm=null;expenseForm=null;render();$(`#tax-view-${view}`)?.focus();});
   const tabs=[...document.querySelectorAll('.tax-page-tabs [data-tax-view]')];
   tabs.forEach((el,i)=>el.onkeydown=e=>{if(!['ArrowLeft','ArrowRight','Home','End'].includes(e.key))return;e.preventDefault();tabs[e.key==='Home'?0:e.key==='End'?tabs.length-1:(i+(e.key==='ArrowRight'?1:-1)+tabs.length)%tabs.length].click();});
  }
@@ -397,13 +431,37 @@ export function createTaxViews({getState,money,esc,icon,save=null,render=()=>{},
     old?'Transfer from abroad updated':'Transfer from abroad recorded',`${old?'Saved':'Recorded'}: ${usd(v.usdCents)} → ${money(v.inrPaise)}${linked?`, and the bank credit is now ${v.kind==='client'?'business income':'a transfer'}`:''}`);
   };
  }
+ function bindExpenses(){
+  const year=profileYear(profile(),today()),st=()=>getState(),find=id=>st().transactions.find(t=>t.id===id);
+  // Setting a business share also tags the payment as a business expense, unless you gave it another tax tag.
+  const apply=(t,b)=>({...t,business:b,...(t.taxTag?{}:{taxTag:'business-expense'})});
+  const clean=b=>({head:b.head,pct:b.pct,...(b.method?{method:b.method}:{}),...(b.gst?{gst:true}:{})});
+  const open=id=>{const t=find(id);if(!t)return;expenseForm={id,values:t.business?{...t.business,method:methodOf(t,st().accounts)}:suggestBusiness(t,st())};render();$('#tax-exp-form [name="head"]')?.focus();};
+  document.querySelectorAll('[data-exp-edit]').forEach(el=>el.onclick=()=>open(el.dataset.expEdit));
+  document.querySelectorAll('[data-exp-accept]').forEach(el=>el.onclick=()=>{const f=businessSuggestions(st(),{year}).find(x=>x.transaction.id===el.dataset.expAccept);if(!f)return;
+   store(s=>{s.transactions=s.transactions.map(t=>t.id===f.transaction.id?apply(t,clean(f)):t);},'Business expense added',`${headLabel(f.head)}: ${f.pct}% of ${money(-f.transaction.amount)}`);});
+  $('#tax-exp-accept-all')?.addEventListener('click',()=>{const all=new Map(businessSuggestions(st(),{year}).map(f=>[f.transaction.id,clean(f)]));if(!all.size)return;
+   store(s=>{s.transactions=s.transactions.map(t=>all.has(t.id)?apply(t,all.get(t.id)):t);},'Business expenses added',`${all.size} business expense${all.size===1?'':'s'} added`);});
+  document.querySelectorAll('[data-exp-skip]').forEach(el=>el.onclick=()=>store(s=>{const p=s.taxProfile||{};s.taxProfile={...p,notBusiness:[...(p.notBusiness||[]),el.dataset.expSkip]};},'Not a business expense','No longer suggested as a business expense'));
+  document.querySelectorAll('[data-exp-remove]').forEach(el=>el.onclick=()=>store(s=>{s.transactions=s.transactions.map(t=>{if(t.id!==el.dataset.expRemove)return t;const {business,...rest}=t;return rest.taxTag==='business-expense'?(({taxTag,...r})=>r)(rest):rest;});},'Business expense removed','No longer a business expense. Undo with Ctrl+Z.'));
+  const q=$('#tax-exp-q');if(q)q.oninput=()=>{expenseQuery=q.value;const at=q.selectionStart;render();const again=$('#tax-exp-q');if(again){again.focus();try{again.setSelectionRange(at,at)}catch{}}};
+  const form=$('#tax-exp-form');if(!form)return;
+  const f=name=>form.querySelector(`[name="${name}"]`),t=find(expenseForm.id);
+  const share=()=>{const n=Number(f('pct').value);return /^\d{1,3}$/.test(f('pct').value.trim())&&n>=1&&n<=100?n:null;};
+  f('pct').addEventListener('input',()=>{const n=share();$('#tax-exp-amount').innerHTML=`Allowable: <b>${n?money(Math.round(-t.amount*n/100)):'—'}</b>`;});
+  $('#tax-exp-cancel').onclick=()=>{expenseForm=null;render();};
+  form.onsubmit=e=>{e.preventDefault();form.querySelectorAll('[aria-invalid]').forEach(el=>el.removeAttribute('aria-invalid'));
+   const n=share();if(!n)return refuse(form,'pct','Enter the business share as a whole number from 1 to 100.');
+   const b=clean({head:f('head').value,pct:n,method:f('method').value,gst:f('gst').checked});
+   store(s=>{s.transactions=s.transactions.map(x=>x.id===t.id?apply(x,b):x);},'Business expense saved',`${headLabel(b.head)}: ${n}% of ${money(-t.amount)}`,()=>{expenseQuery='';});};
+ }
  function bind(){
-  bindView();if(view==='income'){bindIncome();return;}if(view==='receipts'){bindReceipts();return;}
+  bindView();if(view==='expenses'){bindExpenses();return;}if(view==='income'){bindIncome();return;}if(view==='receipts'){bindReceipts();return;}
   bindPayments();
   const f=$('#tax-form');if(!f)return;bindInputs(f);f.onsubmit=submit;
   const discard=$('#tax-discard');if(discard)discard.onclick=e=>{e.preventDefault();draft=null;tab=null;render();};
   bindResults();
  }
- function leave(){if(busy)return false;if(dirty()&&!confirm('Discard your unsaved tax assumptions?'))return false;draft=null;tab=null;editing=null;invoiceForm=null;remitForm=null;return true;}
+ function leave(){if(busy)return false;if(dirty()&&!confirm('Discard your unsaved tax assumptions?'))return false;draft=null;tab=null;editing=null;invoiceForm=null;remitForm=null;expenseForm=null;return true;}
  return {page,bind,leave,dirty};
 }

@@ -5,6 +5,7 @@ import {normalizeTransfers} from './transfers.js';
 import {defaultPreferences,dashboardCards,reportCards} from './preferences.js';
 import {validTags} from './tags.js';
 import {taxYears} from './tax-rules.js';
+import {businessHeadIds} from './business.js';
 export type LedgerState={schemaVersion:number;accounts:any[];transactions:any[];statements:any[];rules:any[];initialized:boolean;preferences:any;titleRules:any[];customCategories:any[];categoryOverrides:Record<string,any>;recurringDismissed:{key:string;payee:string;at:string}[];tagRules:{id:string;mode:string;keyword:string;tag:string}[];budgets:{category:string;amount:number}[];fundMatches:{scheme:string;code:number|null}[];receipts:any[];taxProfile?:any;taxPayments?:any[];rates?:any[];invoices?:any[];remittances?:any[]};
 export class InputError extends Error{status=400}
 const fail=(m:string):never=>{throw new InputError(m)};
@@ -36,6 +37,8 @@ function cleanTaxProfile(p:any){
  }
  // Bank debits you said are not tax payments, so they are no longer suggested.
  if(p.notPayments!==undefined){if(!Array.isArray(p.notPayments)||p.notPayments.length>500||!p.notPayments.every(id)||new Set(p.notPayments).size!==p.notPayments.length)fail(bad);if(p.notPayments.length)out.notPayments=[...p.notPayments];}
+ // Payments you said are not business expenses, so they are no longer suggested.
+ if(p.notBusiness!==undefined){if(!Array.isArray(p.notBusiness)||p.notBusiness.length>2000||!p.notBusiness.every(id)||new Set(p.notBusiness).size!==p.notBusiness.length)fail(bad);if(p.notBusiness.length)out.notBusiness=[...p.notBusiness];}
  // Bank credits you said are not money from abroad, so they are no longer listed as unmatched.
  if(p.notRemittances!==undefined){if(!Array.isArray(p.notRemittances)||p.notRemittances.length>500||!p.notRemittances.every(id)||new Set(p.notRemittances).size!==p.notRemittances.length)fail(bad);if(p.notRemittances.length)out.notRemittances=[...p.notRemittances];}
  if(p.oldRegime!==undefined){if(!plain(p.oldRegime))fail(bad);out.oldRegime=pick(p.oldRegime,{c80:v=>whole(v,1e14),ccd1b80:v=>whole(v,1e14),d80:v=>whole(v,1e14),other:v=>whole(v,1e14)});}
@@ -81,9 +84,12 @@ export function validateLedger(input:any):LedgerState{
  const allowed=new Set<string>([...categories,...customCategories.map((c:any)=>c.name)]);
  const transactions=input.transactions.map((t:any)=>{
   if(!t||!id(t.id)||tids.has(t.id)||!string(t.date,10)||parseDate(t.date)!==t.date||!string(t.description,4000)||!t.description.trim()||!string(t.account,160)||!t.account.trim()||!aids.has(t.accountId)||(t.source!==undefined&&(!sources.includes(t.source)||t.statementId!==undefined))||(t.source===undefined&&statementMap.get(t.statementId)?.accountId!==t.accountId)||!Number.isSafeInteger(t.amount)||t.amount===0||Math.abs(t.amount)>1e14||!allowed.has(t.category)||!['Income','Expense','Transfer','Refund'].includes(t.type)||(t.source===undefined&&!sids.has(t.statementId))||(t.receipts!==undefined&&(!Array.isArray(t.receipts)||t.receipts.length>5||!t.receipts.every(receipt)))||(t.note!==undefined&&!string(t.note,4000))||(t.displayName!==undefined&&!string(t.displayName,160))||!paise(t.balance)||(t.taxTag!==undefined&&t.taxTag!==''&&!taxTagIds.includes(t.taxTag))||(t.transferId!==undefined&&!id(t.transferId))||(t.ref!==undefined&&!(typeof t.ref==='string'&&/^[A-Za-z0-9-]{1,40}$/.test(t.ref))))fail('Invalid transaction. Check dates, amounts, categories, and statement references.');
+  // The business share of a payment: a head, a whole percentage, how it was paid and whether there is a GST invoice.
+  // Kept on payments only: a row edited into a credit loses it, as a link to a missing transaction is dropped.
+  if(t.business!==undefined&&(!plain(t.business)||!businessHeadIds.includes(t.business.head)||!Number.isInteger(t.business.pct)||t.business.pct<1||t.business.pct>100||(t.business.method!==undefined&&!['bank','upi','card','cash'].includes(t.business.method))||(t.business.gst!==undefined&&typeof t.business.gst!=='boolean')))fail('Invalid business expense. Choose a head and a share from 1 to 100% on a payment.');
   if(t.tags!==undefined&&!validTags(t.tags))fail('Invalid transaction tags. Use up to 20 tags of up to 40 characters each, without commas.');
   if((t.type==='Expense'&&t.amount>0)||(['Income','Refund'].includes(t.type)&&t.amount<0))fail('Transaction type does not match its amount direction.');
-  tids.add(t.id);if(t.statementId)counts[t.statementId]=(counts[t.statementId]||0)+1;return {id:t.id,date:t.date,description:t.description,amount:t.amount,account:accountMap.get(t.accountId).name,accountId:t.accountId,category:t.category,type:t.type,review:!!t.review,...(t.source?{source:t.source}:{statementId:t.statementId}),...(t.receipts?.length?{receipts:t.receipts.map((r:any)=>({id:r.id,name:r.name,addedAt:r.addedAt}))}:{}),...(t.note?{note:t.note}:{}),...(t.displayName?.trim()?{displayName:t.displayName.trim()}:{}),...(t.balance!==undefined?{balance:t.balance}:{}),...(t.taxTag?{taxTag:t.taxTag}:{}),...(t.transferId?{transferId:t.transferId}:{}),...(t.ref?{ref:t.ref}:{}),...(t.tags?.length?{tags:[...t.tags]}:{})};
+  tids.add(t.id);if(t.statementId)counts[t.statementId]=(counts[t.statementId]||0)+1;return {id:t.id,date:t.date,description:t.description,amount:t.amount,account:accountMap.get(t.accountId).name,accountId:t.accountId,category:t.category,type:t.type,review:!!t.review,...(t.source?{source:t.source}:{statementId:t.statementId}),...(t.receipts?.length?{receipts:t.receipts.map((r:any)=>({id:r.id,name:r.name,addedAt:r.addedAt}))}:{}),...(t.note?{note:t.note}:{}),...(t.displayName?.trim()?{displayName:t.displayName.trim()}:{}),...(t.balance!==undefined?{balance:t.balance}:{}),...(t.taxTag?{taxTag:t.taxTag}:{}),...(t.transferId?{transferId:t.transferId}:{}),...(t.ref?{ref:t.ref}:{}),...(t.tags?.length?{tags:[...t.tags]}:{}),...(t.business&&t.amount<0?{business:{head:t.business.head,pct:t.business.pct,...(t.business.method?{method:t.business.method}:{}),...(t.business.gst?{gst:true}:{})}}:{})};
  });
  // A link survives only as two Transfer legs of equal and opposite amounts in different accounts.
  normalizeTransfers(transactions);

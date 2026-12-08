@@ -173,7 +173,33 @@ try{
  await page.getByRole('button',{name:'Remove the transfer credited on 01 Dec 2026'}).click();await toast.getByText(/Transfer removed/).waitFor();
  state=(await get()).state;assert.deepEqual([state.remittances.length,state.transactions.find(t=>t.id==='cr-remitly').type],[1,'Transfer']);
 
- // 11. Phone: the page fits, the tabs work by touch, and the payments card and Income tab fit.
+ // 11. Expenses: two payments tagged "Business expense" in Transactions are suggested (broadband at half, GitHub in
+ // full); broadband is changed to 60% with a GST invoice, GitHub accepted. Two cash payments to one electrician on one
+ // day (₹11,000) are added from search: they are flagged and allowed as nil. The ₹713.43 Wise fee joins bank fees.
+ data=await get();const debit=(id,date,description,rupees,extra={})=>({id,date,description,amount:-rupees*100,account:'HDFC Savings',accountId:'h',category:'Bills & utilities',type:'Expense',review:false,source:'message',...extra});
+ data.state.transactions=[...data.state.transactions,debit('ex-act','2026-05-05','UPI/ACT FIBERNET/actfibernet@icici',1179,{taxTag:'business-expense'}),debit('ex-gh','2026-06-10','GITHUB INC',1700,{taxTag:'business-expense',account:'ICICI Card',accountId:'c',category:'Shopping'}),
+  debit('ex-c1','2026-07-01','CASH PAID TO RAJU ELECTRICIAN',6000),debit('ex-c2','2026-07-01','CASH PAID TO RAJU ELECTRICIAN',5000)];
+ assert.equal((await context.request.put(base+'/api/ledger',{headers:{Origin:base},data})).status(),200);
+ await page.reload();await page.locator('#tax-view-expenses').click();const found=page.locator('#tax-exp-found'),exp=page.locator('#tax-exp-form');
+ await found.locator('.tax-found',{hasText:'05 May 2026'}).getByText('Internet · 50%').waitFor();await found.locator('.tax-found',{hasText:'10 Jun 2026'}).getByText('Software and cloud services · 100%').waitFor();
+ await found.locator('.tax-found',{hasText:'05 May 2026'}).getByRole('button',{name:'Change'}).click();await exp.waitFor();
+ assert.deepEqual([await exp.locator('[name="head"]').inputValue(),await exp.locator('[name="method"]').inputValue()],['internet','upi']);
+ await exp.locator('[name="pct"]').fill('0');await exp.locator('#tax-exp-save').click();await toast.getByText(/whole number from 1 to 100/).waitFor();
+ await exp.locator('[name="pct"]').fill('60');await exp.locator('#tax-exp-amount').getByText('₹707.40').waitFor();await exp.locator('[name="gst"]').check();
+ await exp.locator('#tax-exp-save').click();await toast.getByText('Internet: 60% of ₹1,179.00').waitFor();
+ await found.getByRole('button',{name:'Accept',exact:true}).click();await toast.getByText('Software and cloud services: 100% of ₹1,700.00').waitFor();await found.waitFor({state:'detached'});
+ for(const n of ['1','2']){await page.locator('#tax-exp-q').pressSequentially('raju');const add=page.locator('#tax-exp-matches .tax-found').first();assert.equal(await page.locator('#tax-exp-matches .tax-found').count(),n==='1'?2:1);
+  await add.getByRole('button',{name:'Add'}).click();await exp.waitFor();assert.equal(await exp.locator('[name="method"]').inputValue(),'cash','an ATM or cash narration is cash');
+  await exp.locator('[name="pct"]').fill('100');await exp.locator('#tax-exp-save').click();await toast.getByText(/of ₹(6|5),000\.00/).waitFor();}
+ await page.locator('.tax-warning',{hasText:'Cash over ₹10,000 to one payee in a day is not allowed'}).waitFor();
+ assert.match(await metricsText(),/Allowable this year[\s\S]*?₹3,121[\s\S]*?Cash over the limit[\s\S]*?1[\s\S]*?₹11,000 not allowed/,'₹707.40 + ₹1,700 + the ₹713.43 fee; the cash is nil');
+ assert.match(await page.locator('.tax-exp-heads').innerText(),/Bank and transfer fees\s+transfer fees from Receipts\s+₹713\.43/);
+ state=(await get()).state;const biz=id=>{const t=state.transactions.find(x=>x.id===id);return [t.business,t.taxTag];};
+ assert.deepEqual([biz('ex-act'),biz('ex-gh'),biz('ex-c1')],[[{head:'internet',pct:60,method:'upi',gst:true},'business-expense'],[{head:'software',pct:100,method:'card'},'business-expense'],[{head:'home-office',pct:100,method:'cash'},'business-expense']]);
+ await page.getByRole('button',{name:'Not a business expense: GITHUB INC on 10 Jun 2026'}).click();await toast.getByText(/No longer a business expense/).waitFor();
+ state=(await get()).state;assert.deepEqual(biz('ex-gh'),[undefined,undefined],'the share and the tag it brought go together');
+
+ // 12. Phone: the page fits, the tabs work by touch, and the payments card and Income tab fit.
  const phone=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true,storageState:await context.storageState()}),p=await phone.newPage();
  p.on('pageerror',e=>problems.push('phone pageerror: '+e.message));
  await p.goto(base+'/tax');await p.locator('#tax-results .metrics').waitFor();await p.locator('#tax-tab-old').tap();await p.locator('#tax-tab-old[aria-selected="true"]').waitFor();await p.locator('#tax-payments').scrollIntoViewIfNeeded();
@@ -182,6 +208,7 @@ try{
  assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'fits a phone');
  await p.locator('#tax-view-receipts').tap();await p.locator('#tax-remits .tax-inv-item').first().waitFor();await p.locator('#tax-remit-new').tap();await p.locator('#tax-remit-form').waitFor();
  assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'Receipts fits a phone');
+ await p.locator('#tax-view-expenses').tap();await p.locator('#tax-expenses .tax-inv-item').first().waitFor();assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'Expenses fits a phone');
  assert.deepEqual(problems,[]);
- console.log('PASS: tax page (nav, empty prompt, handoff case ₹26,10,040, warnings, focus kept, $55 raise from January only, bad number refused, old-regime tab with capped 80C, keyboard tabs, save and reload, tax payments recorded from the bank, dismissed, added with a PAN refused, edited and removed, shortfalls and interest, rate history (assumptions’ rate brought over, same-date rate refused, a later rate changes only its months, removed), invoices (pre-filled rate and due date, used number refused, sent, paid after fees, edited, removed), transfers from abroad (a client payment with its FIRC copy, a PAN refused, own money as a transfer, the rate check, held abroad), older-tab save keeps all tax data), phone layout, no CSP violations.');
+ console.log('PASS: tax page (nav, empty prompt, handoff case ₹26,10,040, warnings, focus kept, $55 raise from January only, bad number refused, old-regime tab with capped 80C, keyboard tabs, save and reload, tax payments recorded from the bank, dismissed, added with a PAN refused, edited and removed, shortfalls and interest, rate history (assumptions’ rate brought over, same-date rate refused, a later rate changes only its months, removed), invoices (pre-filled rate and due date, used number refused, sent, paid after fees, edited, removed), transfers from abroad (a client payment with its FIRC copy, a PAN refused, own money as a transfer, the rate check, held abroad), business expenses (suggested from tags, changed, accepted, found by search, cash over ₹10,000 flagged, transfer fees, removed), older-tab save keeps all tax data), phone layout, no CSP violations.');
 }finally{await browser.close();if(created)await remove().catch(()=>{});}
