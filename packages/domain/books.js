@@ -41,3 +41,34 @@ export function accountBooks(state,accountId){
   balance:latest?{amount:latest.closing,date:latest.to}:null,
   status:!statements.length?'empty':issues?'attention':start&&latest?'balanced':'unverified'};
 }
+// A statement being imported can overlap days already imported for its account (a 15 Oct–15 Nov file after an
+// October one). Rows already in the ledger are found even when the narration differs between the two files (a PDF
+// and an Excel export, or a narration wrapped differently): the same date, amount and running balance is the same
+// transaction wherever it falls, and on a day another statement already covers, so is the same date and amount,
+// unless both rows show different running balances. Each existing row matches at most one new row.
+// If the days no statement covers yet form one stretch, the statement is trimmed to it and its opening or closing
+// balance is carried to the new edge from the statement's own figures (balance = opening + rows so far), so the
+// statements meet end to end instead of overlapping. A statement that spans across another is left as it is.
+export function statementOverlap(state,accountId,rows,{from,to,opening,closing}={}){
+ const spans=accountBooks(state,accountId).statements,covered=date=>spans.some(s=>s.from<=date&&date<=s.to);
+ const pool=new Map();
+ for(const t of state.transactions)if(t.accountId===accountId){const k=t.date+'|'+t.amount;if(!pool.has(k))pool.set(k,[]);pool.get(k).push(t);}
+ const take=(t,same)=>{const list=pool.get(t.date+'|'+t.amount),i=list?list.findIndex(same):-1;if(i<0)return false;list.splice(i,1);return true;};
+ const matched=rows.map(t=>known(t.balance)&&take(t,e=>e.balance===t.balance));
+ rows.forEach((t,i)=>{if(!matched[i]&&covered(t.date))matched[i]=take(t,e=>!known(e.balance)||!known(t.balance));});
+ const overlaps=from&&to&&from<=to?spans.filter(s=>s.from<=to&&s.to>=from).sort((a,b)=>a.from.localeCompare(b.from)):[];
+ let trim=null;
+ if(overlaps.length){
+  const free=[];let cur=from;
+  for(const s of overlaps){if(s.from>cur)free.push({from:cur,to:addDays(s.from,-1)});if(s.to>=cur)cur=addDays(s.to,1);}
+  if(cur<=to)free.push({from:cur,to});
+  if(free.length===1){
+   const [f]=free,sum=test=>rows.reduce((v,t)=>test(t.date)?v+t.amount:v,0);
+   const at=d=>known(opening)?opening+sum(x=>x<d):known(closing)?closing-sum(x=>x>=d):null; // balance at the start of day d
+   trim={from:f.from,to:f.to,
+    opening:f.from===from?(known(opening)?opening:null):at(f.from),
+    closing:f.to===to?(known(closing)?closing:null):at(addDays(f.to,1))};
+  }
+ }
+ return {matched,overlaps:overlaps.map(({id,name,from,to})=>({id,name,from,to})),trim};
+}
