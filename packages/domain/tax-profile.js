@@ -1,7 +1,7 @@
 // The Tax page's estimate: your assumptions (taxProfile in the ledger) run through the engine in income-tax.js.
 // Pure: amounts are integer paise (INR) or cents (USD), hours are stored × 100, rateE4 is rupees per dollar × 10,000,
 // and today is passed in. Every figure is an estimate, not tax advice.
-import {project,compareRegimes,advanceTaxSchedule} from './income-tax.js';
+import {project,compareRegimes,advanceTaxSchedule,rateOn} from './income-tax.js';
 import {taxRules} from './tax-rules.js';
 import {taxTagFor} from './tax.js';
 
@@ -23,12 +23,16 @@ export function startMonth(scenario,year,today){
 // Recorded payments in the tax year, oldest first. Only advance tax counts towards the instalments.
 export const yearPayments=(payments,year)=>(payments||[]).filter(p=>p.paidOn>=`${year}-04-01`&&p.paidOn<=`${year+1}-03-31`).sort((a,b)=>a.paidOn<b.paidOn?-1:a.paidOn>b.paidOn?1:0);
 
-export function taxEstimate(profile,{today,payments=[]}){
+// rates: your rate history (state.rates). Without one, the rate and raise in the assumptions are used.
+export function taxEstimate(profile,{today,payments=[],rates=[]}){
  const p=profile||{},year=profileYear(p,today);if(year===null)return {ready:false,year:null,missing:[]};
- const s=p.scenario||{},missing=[['hoursPerMonth','hours a month'],['centsPerHour','hourly rate'],['rateE4','exchange rate']].filter(([k])=>!s[k]).map(([,label])=>label);
+ const s=p.scenario||{},history=rates?.length?rates:scenarioRates(s),fromMonth=startMonth(s,year,today);
+ // Every projected month needs a rate: a history that starts later than the first one is asked to start earlier.
+ const noRate=!history.length?'hourly rate':rateOn(history,fromMonth+'-01')===null?`hourly rate for ${new Date(fromMonth+'-15T00:00:00Z').toLocaleDateString('en-IN',{timeZone:'UTC',month:'long',year:'numeric'})}`:null;
+ const missing=[['hoursPerMonth','hours a month',!s.hoursPerMonth],['centsPerHour',noRate,!!noRate],['rateE4','exchange rate',!s.rateE4]].filter(([,,gone])=>gone).map(([,label])=>label);
  if(missing.length)return {ready:false,year,missing};
- const method=p.method||'actual',regime=p.regime||'new',fromMonth=startMonth(s,year,today);
- const base={year,fromMonth,hoursPerMonth:s.hoursPerMonth/100,rates:scenarioRates(s),rateE4:s.rateE4,receiptsYtd:s.receiptsYtdPaise||0,expenses:s.expensesPaise||0,depreciation:s.depreciationPaise||0};
+ const method=p.method||'actual',regime=p.regime||'new';
+ const base={year,fromMonth,hoursPerMonth:s.hoursPerMonth/100,rates:history,rateE4:s.rateE4,receiptsYtd:s.receiptsYtdPaise||0,expenses:s.expensesPaise||0,depreciation:s.depreciationPaise||0};
  let projection=project({...base,method}),fallback=null;
  // Presumptive taxation is not available above its limits: say why and use actual profit instead.
  if(!projection.profit.eligible){fallback=projection.profit.reason;projection=project({...base,method:'actual'});}

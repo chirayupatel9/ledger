@@ -5,7 +5,7 @@ import {normalizeTransfers} from './transfers.js';
 import {defaultPreferences,dashboardCards,reportCards} from './preferences.js';
 import {validTags} from './tags.js';
 import {taxYears} from './tax-rules.js';
-export type LedgerState={schemaVersion:number;accounts:any[];transactions:any[];statements:any[];rules:any[];initialized:boolean;preferences:any;titleRules:any[];customCategories:any[];categoryOverrides:Record<string,any>;recurringDismissed:{key:string;payee:string;at:string}[];tagRules:{id:string;mode:string;keyword:string;tag:string}[];budgets:{category:string;amount:number}[];fundMatches:{scheme:string;code:number|null}[];receipts:any[];taxProfile?:any;taxPayments?:any[]};
+export type LedgerState={schemaVersion:number;accounts:any[];transactions:any[];statements:any[];rules:any[];initialized:boolean;preferences:any;titleRules:any[];customCategories:any[];categoryOverrides:Record<string,any>;recurringDismissed:{key:string;payee:string;at:string}[];tagRules:{id:string;mode:string;keyword:string;tag:string}[];budgets:{category:string;amount:number}[];fundMatches:{scheme:string;code:number|null}[];receipts:any[];taxProfile?:any;taxPayments?:any[];rates?:any[];invoices?:any[]};
 export class InputError extends Error{status=400}
 const fail=(m:string):never=>{throw new InputError(m)};
 const string=(v:unknown,max:number)=>typeof v==='string'&&v.length<=max;
@@ -143,8 +143,31 @@ export function validateLedger(input:any):LedgerState{
   paymentIds.add(p.id);if(link)linked.add(link);
   return {id:p.id,paidOn:p.paidOn,amountPaise:p.amountPaise,kind:p.kind,...(p.challanRef?{challanRef:p.challanRef}:{}),...(link?{transactionId:link}:{})};
  });
+ // Your hourly rate over time (USD cents an hour), one per effective date, and the invoices you send. An invoice's
+ // amount is always hours × rate, worked out here so it cannot drift from what the browser showed. Free text never
+ // holds a PAN; a draft or sent invoice carries no payment.
+ const noPan=(v:unknown)=>!/[A-Z]{5}[0-9]{4}[A-Z]/i.test(String(v));
+ if(input.rates!==undefined&&(!Array.isArray(input.rates)||input.rates.length>100))fail('Up to 100 rates are supported.');
+ const rateIds=new Set<string>(),rateDates=new Set<string>();
+ const rates=(input.rates||[]).map((r:any)=>{
+  if(!r||!id(r.id)||rateIds.has(r.id)||!r.effectiveFrom||!day(r.effectiveFrom)||!Number.isSafeInteger(r.centsPerHour)||r.centsPerHour<=0||r.centsPerHour>1e7||(r.note!==undefined&&(!string(r.note,120)||!noPan(r.note))))fail('Invalid rate. Enter the date it starts and an hourly rate above zero.');
+  if(rateDates.has(r.effectiveFrom))fail('Two rates start on the same date. Keep one.');
+  rateIds.add(r.id);rateDates.add(r.effectiveFrom);return {id:r.id,effectiveFrom:r.effectiveFrom,centsPerHour:r.centsPerHour,...(r.note?.trim()?{note:r.note.trim()}:{})};
+ }).sort((a:any,b:any)=>a.effectiveFrom<b.effectiveFrom?-1:1);
+ if(input.invoices!==undefined&&(!Array.isArray(input.invoices)||input.invoices.length>600))fail('Up to 600 invoices are supported.');
+ const invoiceIds=new Set<string>(),numbers=new Set<string>();
+ const invoices=(input.invoices||[]).map((v:any)=>{
+  const bad='Invalid invoice. Check the number, month, hours, rate and dates.';
+  if(!v||!id(v.id)||invoiceIds.has(v.id)||typeof v.number!=='string'||!/^[A-Za-z0-9/-]{1,30}$/.test(v.number)||typeof v.period!=='string'||!/^\d{4}-(0[1-9]|1[0-2])$/.test(v.period)||!v.issuedOn||!day(v.issuedOn)||!v.dueOn||!day(v.dueOn)||v.dueOn<v.issuedOn
+   ||!Number.isSafeInteger(v.hours)||v.hours<=0||v.hours>74400||!Number.isSafeInteger(v.centsPerHour)||v.centsPerHour<=0||v.centsPerHour>1e7||!['draft','sent','paid'].includes(v.status)||(v.services!==undefined&&(!string(v.services,2000)||!noPan(v.services))))fail(bad);
+  if(numbers.has(v.number.toLowerCase()))fail(`Invoice number ${v.number} is used twice.`);
+  if(v.status==='paid'&&(!v.paidOn||!day(v.paidOn)||v.paidOn<v.issuedOn||(v.paidCents!==undefined&&(!Number.isSafeInteger(v.paidCents)||v.paidCents<=0||v.paidCents>1e14))))fail('A paid invoice needs the date it was paid, on or after its issue date, and an amount above zero.');
+  invoiceIds.add(v.id);numbers.add(v.number.toLowerCase());
+  return {id:v.id,number:v.number,period:v.period,issuedOn:v.issuedOn,dueOn:v.dueOn,hours:v.hours,centsPerHour:v.centsPerHour,amountCents:Math.round(v.hours*v.centsPerHour/100),status:v.status,
+   ...(v.status==='paid'?{paidOn:v.paidOn,...(v.paidCents!==undefined?{paidCents:v.paidCents}:{})}:{}),...(v.services?.trim()?{services:v.services.trim()}:{})};
+ }).sort((a:any,b:any)=>a.period<b.period?-1:a.period>b.period?1:a.number<b.number?-1:1);
  // Recurring payments you marked as not recurring, by their series key.
  if(input.recurringDismissed!==undefined&&(!Array.isArray(input.recurringDismissed)||input.recurringDismissed.length>500))fail('Up to 500 payments can be marked as not recurring.');
  const keys=new Set<string>(),recurringDismissed=(input.recurringDismissed||[]).map((d:any)=>{if(!d||!string(d.key,400)||!d.key||keys.has(d.key)||!string(d.payee,160)||!string(d.at,40)||!Number.isFinite(Date.parse(d.at)))fail('Invalid recurring payment mark.');keys.add(d.key);return {key:d.key,payee:d.payee,at:d.at};});
- return {schemaVersion:2,accounts,transactions,statements,rules,initialized:!!input.initialized,preferences,titleRules,customCategories,categoryOverrides,fundMatches,receipts,recurringDismissed,tagRules,budgets,...(taxProfile?{taxProfile}:{}),...(taxPayments.length?{taxPayments}:{})};
+ return {schemaVersion:2,accounts,transactions,statements,rules,initialized:!!input.initialized,preferences,titleRules,customCategories,categoryOverrides,fundMatches,receipts,recurringDismissed,tagRules,budgets,...(taxProfile?{taxProfile}:{}),...(taxPayments.length?{taxPayments}:{}),...(rates.length?{rates}:{}),...(invoices.length?{invoices}:{})};
 }
