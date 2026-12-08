@@ -3,7 +3,7 @@
 // and today is passed in. Every figure is an estimate, not tax advice.
 import {project,compareRegimes,advanceTaxSchedule,rateOn} from './income-tax.js';
 import {taxRules} from './tax-rules.js';
-import {taxTagFor} from './tax.js';
+import {taxTagFor,taxSummary} from './tax.js';
 import {remittanceSummary,yearRemittances} from './remittances.js';
 import {businessExpenses} from './business.js';
 import {depreciationSchedule} from './depreciation.js';
@@ -71,4 +71,21 @@ export function paymentSuggestions(state,{year}){
  return (state.transactions||[]).filter(t=>t.amount<0&&t.date>=`${year}-04-01`&&t.date<=`${year+1}-03-31`&&!linked.has(t.id)&&!skip.has(t.id)&&taxTagFor(t)?.id==='tax-paid')
   .sort((a,b)=>a.date<b.date?-1:a.date>b.date?1:0)
   .map(t=>({transaction:t,paidOn:t.date,amountPaise:-t.amount,kind:/self[- ]?assess/i.test(t.description)?'self-assessment':'advance'}));
+}
+
+// Old-regime deductions your tagged payments point to this year (80C, 80CCD(1B), 80D), uncapped: the comparison caps them.
+const deductionKeys={'80c':'c80','80ccd1b':'ccd1b80','80d':'d80'};
+export function deductionSuggestions(state,{year}){
+ const rows=(state.transactions||[]).filter(t=>t.date>=`${year}-04-01`&&t.date<=`${year+1}-03-31`),out={};
+ for(const l of taxSummary(rows).deductions)if(deductionKeys[l.id])out[deductionKeys[l.id]]=(out[deductionKeys[l.id]]||0)+l.amount;
+ return out;
+}
+// How much more the old regime would need in deductions (in paise, to the rupee) for its tax to be no more than the new
+// regime's; 0 when it already is, null when no amount would do. Tax only falls as deductions grow, so halve the range.
+export function breakEven({income,deductions={},year}){
+ const at=extra=>compareRegimes({income,deductions:{...deductions,other:(deductions.other||0)+extra*100},year});
+ if(at(0).old.total<=at(0).new.total)return 0;
+ let lo=0,hi=Math.ceil(income/100);if(at(hi).old.total>at(hi).new.total)return null;
+ while(hi-lo>1){const mid=Math.floor((lo+hi)/2);if(at(mid).old.total<=at(mid).new.total)hi=mid;else lo=mid;}
+ return hi*100;
 }
