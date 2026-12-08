@@ -33,7 +33,8 @@ export const taxRules=deepFreeze({
   },
   cessPercent:4,
   roundTo:10, // taxable income and tax are rounded to the nearest ₹10
-  presumptive:{sharePercent:50,receiptsLimit:75*L,cashSharePercentMax:5},
+  // Receipts up to ₹75L when cash receipts are at most 5% of them; otherwise up to ₹50L.
+  presumptive:{sharePercent:50,receiptsLimit:75*L,cashSharePercentMax:5,receiptsLimitWithCash:50*L},
   auditReceipts:50*L,
   advanceTax:{
    minLiability:10000,
