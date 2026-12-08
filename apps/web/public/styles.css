@@ -553,3 +553,11 @@ tr.selected td:first-child{box-shadow:inset 3px 0 0 var(--accent-ink)}
 :root[data-theme=dark] .fix-item{background:#0b192d}
 :root[data-theme=dark] .fix-row.flagged{background:#163150}
 @media(max-width:580px){.fix-row{flex-wrap:wrap}.fix-actions{width:100%;justify-content:flex-end}}
+/* Find and fix: add the row the statement printed but the ledger never got. */
+.fix-add{padding:4px 0 10px}
+.fix-add>.btn{margin:4px 0 6px}
+.fix-add-form{display:grid;gap:8px;margin-top:6px;padding:12px 14px;border:1px solid var(--border);border-radius:10px;background:var(--surface-2)}
+.fix-add-form .field{margin:0}
+.fix-add-form .bank-actions{justify-content:flex-end;margin-top:2px}
+:root[data-theme=dark] .fix-add-form{border-color:#1f3350;background:#0d1d33}
+.fix-add [hidden]{display:none}

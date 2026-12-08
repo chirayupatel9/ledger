@@ -187,25 +187,39 @@ try{
  assert.equal(await p2.locator('#transaction-results tbody tr').count(),200);await p2.locator('[data-action="more"]').click();assert.equal(await p2.locator('#transaction-results tbody tr').count(),400);await p2.locator('[data-action="more"]').click();assert.equal(await p2.locator('#transaction-results tbody tr').count(),450);
  await p2.locator('[data-select-all]').check();assert.match(await p2.locator('.bulk-bar').innerText(),/450 selected/);
  // 8e. Find and fix: a row counted twice by two overlapping imports (different narration, same running balance), and a
- // card purchase made before the cut-off but printed on the next statement. Each is fixed from the books check.
+ // card purchase made before the cut-off but printed on the next statement, and a row the ledger never got (the running
+ // balance jumps). Each is fixed from the books check.
  {const acc=(id,name,type)=>({id,name,bank:'',type,last4:'',currency:'INR',archived:false}),st=(id,accountId,account,name,from,to,opening,closing,created)=>({id,accountId,account,name,count:1,created,from,to,opening,closing});
   const tx=(id,accountId,account,statementId,date,amount,description,balance)=>({id,accountId,account,statementId,date,amount,description,category:'Uncategorized',type:amount>0?'Income':'Expense',review:false,...(balance===undefined?{}:{balance})});
-  data=await state(other);data.state={schemaVersion:2,initialized:true,rules:[],accounts:[acc('b','Fix bank','Savings'),acc('c','Fix card','Credit card')],
+  data=await state(other);data.state={schemaVersion:2,initialized:true,rules:[],accounts:[acc('b','Fix bank','Savings'),acc('c','Fix card','Credit card'),acc('g','Gap bank','Savings')],
    statements:[st('oct','b','Fix bank','oct.pdf','2026-10-01','2026-10-31',100000,50000,'2026-11-01T00:00:00Z'),st('nov','b','Fix bank','nov.xls','2026-10-15','2026-11-15',100000,30000,'2026-11-16T00:00:00Z'),
-    st('card1','c','Fix card','card-1.pdf','2026-05-13','2026-06-12',0,-60000,'2026-06-20T00:00:00Z'),st('card2','c','Fix card','card-2.pdf','2026-06-13','2026-07-12',-60000,-112400,'2026-07-20T00:00:00Z')],
+    st('card1','c','Fix card','card-1.pdf','2026-05-13','2026-06-12',0,-60000,'2026-06-20T00:00:00Z'),st('card2','c','Fix card','card-2.pdf','2026-06-13','2026-07-12',-60000,-112400,'2026-07-20T00:00:00Z'),
+    st('gap','g','Gap bank','gap.pdf','2026-09-01','2026-09-30',100000,50000,'2026-10-01T00:00:00Z')],
    transactions:[tx('r1','b','Fix bank','oct','2026-10-20',-50000,'UPI-RENT',50000),tx('r2','b','Fix bank','nov','2026-10-20',-50000,'UPI/RENT/LANDLORD',50000),tx('r3','b','Fix bank','nov','2026-11-03',-20000,'UPI/GROCER',30000),
-    tx('p1','c','Fix card','card1','2026-05-20',-60000,'AMAZON PAY'),tx('late','c','Fix card','card2','2026-06-11',-52400,'BOOKMYSHOW')]};
+    tx('p1','c','Fix card','card1','2026-05-20',-60000,'AMAZON PAY'),tx('late','c','Fix card','card2','2026-06-11',-52400,'BOOKMYSHOW'),
+    tx('g1','g','Gap bank','gap','2026-09-05',-20000,'UPI/CAFE',80000),tx('g2','g','Gap bank','gap','2026-09-20',-10000,'UPI/FUEL',50000)]};
   assert.equal((await put(data,other)).status(),200);
   const fix=await other.newPage();watch(fix);await fix.goto(base+'/statements');const dup=fix.locator('.books-issues li',{hasText:'oct.pdf'});await dup.waitFor();
-  assert.equal(await fix.locator('.books-issues li').count(),4,'both bank statements and both card statements are off');
+  assert.equal(await fix.locator('.books-issues li').count(),5,'both bank statements, both card statements and the gap statement are off');
   await dup.locator('[data-fix-statement]').click();const found=fix.locator('#modal .fix-item').first();await found.waitFor();assert.match(await found.innerText(),/Counted twice/);
   await found.locator('.fix-row',{has:fix.locator('.pill',{hasText:'Extra'})}).locator('[data-fix-delete]').click();
   await fix.locator('#modal .notice.success').waitFor();await fix.locator('#modal [data-action="close"]').first().click();await fix.locator('#modal').waitFor({state:'hidden'});
   await fix.locator('.books-issues li',{hasText:'card-1.pdf'}).locator('[data-fix-statement]').click();
   assert.match(await fix.locator('#modal .fix-item').first().innerText(),/statement cut-off/);await fix.locator('#modal [data-fix-redate]').click();
   await fix.locator('#modal .notice.success').waitFor();await fix.locator('#modal [data-action="close"]').first().click();await fix.locator('#modal').waitFor({state:'hidden'});
+  await fix.locator('.books-issues li',{hasText:'gap.pdf'}).locator('[data-fix-statement]').click();
+  assert.match(await fix.locator('#modal .fix-item').first().innerText(),/running balance stops matching/);
+  const opener=fix.locator('#modal [data-fix-add-open]'),addForm=fix.locator('#fix-add-form');assert.equal(await addForm.isVisible(),false,'the add form waits for its button');
+  await opener.click();await addForm.waitFor();assert.equal(await opener.isVisible(),false,'the button gives way to the form');
+  assert.equal(await addForm.locator('[name=date]').inputValue(),'2026-09-20');assert.equal(await addForm.locator('[name=amount]').inputValue(),'-200.00');
+  await addForm.locator('[name=date]').fill('2026-09-12');await addForm.locator('[name=description]').fill('UPI/PHARMACY');await addForm.getByRole('button',{name:'Add row'}).click();
+  await fix.locator('#modal .notice.success').waitFor();await fix.locator('#modal [data-action="close"]').first().click();await fix.locator('#modal').waitFor({state:'hidden'});
   assert.equal(await fix.locator('.books-issues li').count(),0,'every statement reconciles');
-  const fixed=(await state(other)).state;assert.deepEqual(fixed.transactions.map(t=>t.id).sort(),['late','p1','r1','r3']);assert.equal(fixed.transactions.find(t=>t.id==='late').date,'2026-06-13');}
+  const fixed=(await state(other)).state,added=fixed.transactions.filter(t=>!['late','p1','r1','r3','g1','g2'].includes(t.id));
+  assert.deepEqual(fixed.transactions.map(t=>t.id).filter(id=>id!==added[0]?.id).sort(),['g1','g2','late','p1','r1','r3']);assert.equal(fixed.transactions.find(t=>t.id==='late').date,'2026-06-13');
+  assert.equal(added.length,1);assert.deepEqual([added[0].date,added[0].amount,added[0].description,added[0].statementId,added[0].accountId],['2026-09-12',-20000,'UPI/PHARMACY','gap','g']);
+  assert.equal(fixed.transactions.indexOf(added[0])+1,fixed.transactions.findIndex(t=>t.id==='g2'),'added in the statement’s row order, before the row whose balance jumped');
+  assert.equal(fixed.statements.find(s=>s.id==='gap').count,3);}
  await other.close();
 
  // 9. Two-step verification: enable with an authenticator code, then sign in through the UI with a code.
