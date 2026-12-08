@@ -2,7 +2,8 @@ import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
 // Stored files (statement originals, bill photos, later FIRC copies and invoice PDFs) are encrypted at rest with
 // AES-256-GCM. Each file has its own random 12-byte IV; the stored bytes are iv ‖ ciphertext ‖ 16-byte tag. The owner
 // and file id are authenticated with it, so one row's ciphertext can't be moved to another row or account. The key's id
-// is stored per row (files.key_id), so a new key can be introduced later while older rows stay readable.
+// is stored per row (files.key_id). The server holds one key: replacing LEDGER_FILE_KEY makes rows encrypted with the
+// old key unreadable (503), so a rotation would need both keys and a re-encryption pass, which is not built yet.
 // Pure: no config, no database. Throws on a wrong key, a wrong row or altered bytes.
 export type FileKey = { id: string; key: Buffer };
 const IV = 12, TAG = 16;
