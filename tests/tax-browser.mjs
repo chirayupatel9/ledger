@@ -22,7 +22,9 @@ try{
  const get=async()=>(await context.request.get(base+'/api/ledger')).json();
  // Two income tax debits from the bank, added from messages: the June and September challans.
  const challan=(id,date,rupees)=>({id,date,description:'ITNS 280 ADVANCE TAX CHALLAN',amount:-rupees*100,account:'HDFC Savings',accountId:'h',category:'Taxes',type:'Expense',review:false,source:'message'});
- let data=await get();const fixture=insightsLedger();data.state={...fixture,transactions:[...fixture.transactions,challan('tax-jun','2026-06-10',330000),challan('tax-sep','2026-09-15',600000)],taxProfile:{year:2026}};assert.equal((await context.request.put(base+'/api/ledger',{headers:{Origin:base},data})).status(),200);
+ // And two credits from abroad: a client payment through Wise and your own savings through Remitly.
+ const credit=(id,date,description,paise)=>({id,date,description,amount:paise,account:'HDFC Savings',accountId:'h',category:'Other income',type:'Income',review:true,source:'message'});
+ let data=await get();const fixture=insightsLedger();data.state={...fixture,transactions:[...fixture.transactions,challan('tax-jun','2026-06-10',330000),challan('tax-sep','2026-09-15',600000),credit('cr-wise','2026-11-05','NEFT CR WISE PAYMENTS LIMITED',85539717),credit('cr-remitly','2026-12-01','INWARD REMITTANCE REMITLY INC',18885000)],taxProfile:{year:2026}};assert.equal((await context.request.put(base+'/api/ledger',{headers:{Origin:base},data})).status(),200);
  const results=page.locator('#tax-results'),field=name=>page.locator(`#tax-form [data-tax="${name}"]`),toast=page.locator('#toast');
 
  // 1. The sidebar links to the Tax page, which asks for what it needs.
@@ -131,13 +133,58 @@ try{
  await page.reload();await page.locator('#tax-view-income').click();await invRow().getByRole('button',{name:'Remove invoice 2026-001'}).click();await toast.getByText(/Invoice 2026-001 removed/).waitFor();
  await invoices.getByText('No invoices yet for this year.').waitFor();
 
- // 10. Phone: the page fits, the tabs work by touch, and the payments card and Income tab fit.
+ // 10. Receipts: two paid invoices wait abroad until transfers bring them home. The Wise credit is matched as a client
+ // payment ($9,000 at ₹95.1234 less a $7.50 fee, with its FIRC reference and a FIRC copy, stored encrypted); a PAN is
+ // refused as the reference. The Remitly credit is your own money: it becomes a transfer and is not income.
+ data=await get();const paidInvoice=(id,number,period)=>({id,number,period,issuedOn:`${period}-28`,dueOn:'2026-12-31',hours:20000,centsPerHour:4500,status:'paid',paidOn:'2026-12-02'});
+ data.state.invoices=[paidInvoice('inv-oct','2026-005','2026-10'),paidInvoice('inv-nov','2026-006','2026-11')];assert.equal((await context.request.put(base+'/api/ledger',{headers:{Origin:base},data})).status(),200);
+ await page.reload();await page.locator('#tax-view-receipts').click();const unmatched=page.locator('#tax-unmatched'),remit=page.locator('#tax-remit-form'),metricsText=()=>page.locator('.tax-page .metrics').innerText();
+ await unmatched.locator('.tax-found').first().waitFor();assert.equal(await unmatched.locator('.tax-found').count(),2,'both credits wait to be matched');
+ assert.match(await metricsText(),/Held abroad[\s\S]*?\$18,000\.00[\s\S]*?2026-005, 2026-006/);
+ await unmatched.locator('.tax-found',{hasText:'05 Nov 2026'}).getByRole('button',{name:'Client payment'}).click();await remit.waitFor();
+ assert.deepEqual(await Promise.all(['creditedOn','inr','rate','transactionId'].map(n=>remit.locator(`[name="${n}"]`).inputValue())),['2026-11-05','855397.17','95','cr-wise'],'filled from the credit and your assumptions');
+ await remit.locator('[name="usd"]').fill('9000');await remit.locator('[name="rate"]').fill('95.1234');await remit.locator('[name="fee"]').fill('7.50');
+ await remit.locator('#tax-remit-check').getByText(/about ₹8,55,397\.17 expected\.\s+The credit matches\./).waitFor();
+ await remit.getByLabel(/2026-005/).check();await remit.locator('[name="fircRef"]').fill('ABCDE1234F');await remit.locator('#tax-remit-save').click();await toast.getByText(/never your PAN/).waitFor();
+ await remit.locator('[name="fircRef"]').fill('FIRC/2026/0419');
+ await remit.locator('[name="firc"]').setInputFiles({name:'firc-nov.pdf',mimeType:'application/pdf',buffer:Buffer.from('%PDF-1.4\n% Synthetic FIRC\n%%EOF\n')});
+ await remit.locator('#tax-remit-save').click();await toast.getByText('Recorded: $9,000.00 → ₹8,55,397.17, and the bank credit is now business income').waitFor();
+ await unmatched.locator('.tax-found',{hasText:'01 Dec 2026'}).getByRole('button',{name:'My own money'}).click();await remit.waitFor();
+ assert.equal(await remit.locator('.tax-remit-invoices').isHidden(),true,'own money covers no invoices');
+ await remit.locator('[name="usd"]').fill('2000');await remit.locator('[name="rate"]').fill('94.5');await remit.locator('[name="fee"]').fill('150');await remit.locator('[name="feeCurrency"]').selectOption('INR');
+ await remit.locator('#tax-remit-check').getByText(/The credit matches/).waitFor();
+ await remit.locator('#tax-remit-save').click();await toast.getByText('Recorded: $2,000.00 → ₹1,88,850.00, and the bank credit is now a transfer').waitFor();
+ await unmatched.waitFor({state:'detached'});
+ assert.match(await metricsText(),/Received from clients[\s\S]*?₹8,56,111[\s\S]*?Transfer fees[\s\S]*?₹713[\s\S]*?Your own money moved[\s\S]*?₹1,88,850[\s\S]*?Held abroad[\s\S]*?\$9,000\.00[\s\S]*?2026-006/);
+ state=(await get()).state;
+ assert.deepEqual(state.remittances.map(r=>[r.kind,r.creditedOn,r.usdCents,r.feeAmount,r.feeCurrency,r.rateE4,r.inrPaise,r.invoiceIds,r.fircRef,!!r.fircFileId,r.transactionId]),
+  [['client','2026-11-05',900000,750,'USD',951234,85539717,['inv-oct'],'FIRC/2026/0419',true,'cr-wise'],['own','2026-12-01',200000,15000,'INR',945000,18885000,undefined,undefined,false,'cr-remitly']]);
+ const credits=Object.fromEntries(state.transactions.filter(t=>t.id.startsWith('cr-')).map(t=>[t.id,[t.type,t.category,t.taxTag,t.review]]));
+ assert.deepEqual(credits,{'cr-wise':['Income','Freelance & business','business',false],'cr-remitly':['Transfer','Transfers',undefined,false]});
+ const firc=await context.request.get(base+'/api/files/'+state.remittances[0].fircFileId);assert.equal((await firc.body()).subarray(0,8).toString(),'%PDF-1.4','the FIRC copy downloads as uploaded');
+ // A FIRC copy must be a file you stored: another id is refused, so a transfer can't point at someone else's file.
+ data=await get();data.state.remittances=data.state.remittances.map(r=>r.kind==='own'?{...r,fircFileId:randomUUID()}:r);
+ assert.equal((await context.request.put(base+'/api/ledger',{headers:{Origin:base},data})).status(),400);
+ // A typo in the rupees is caught by the rate check; cancelling leaves the transfer as it was.
+ await page.locator('#tax-remits tbody tr',{hasText:'05 Nov 2026'}).getByRole('button',{name:'Edit',exact:true}).click();await remit.locator('[name="inr"]').fill('845397.17');
+ await remit.locator('#tax-remit-check').getByText(/\s+The credit is ₹10,000\.00 less; check the rate and fee\./).waitFor();await page.locator('#tax-remit-cancel').click();
+ // An older tab keeps the transfers; removing one leaves its bank credit as it is.
+ data=await get();const {remittances:keptRemits,...olderTab}=data.state;
+ assert.equal((await context.request.put(base+'/api/ledger',{headers:{Origin:base},data:{state:olderTab,revision:data.revision,action:'Older tab'}})).status(),200);
+ assert.deepEqual((await get()).state.remittances,keptRemits);
+ await page.reload();await page.locator('#tax-view-receipts').click();
+ await page.getByRole('button',{name:'Remove the transfer credited on 01 Dec 2026'}).click();await toast.getByText(/Transfer removed/).waitFor();
+ state=(await get()).state;assert.deepEqual([state.remittances.length,state.transactions.find(t=>t.id==='cr-remitly').type],[1,'Transfer']);
+
+ // 11. Phone: the page fits, the tabs work by touch, and the payments card and Income tab fit.
  const phone=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true,storageState:await context.storageState()}),p=await phone.newPage();
  p.on('pageerror',e=>problems.push('phone pageerror: '+e.message));
  await p.goto(base+'/tax');await p.locator('#tax-results .metrics').waitFor();await p.locator('#tax-tab-old').tap();await p.locator('#tax-tab-old[aria-selected="true"]').waitFor();await p.locator('#tax-payments').scrollIntoViewIfNeeded();
  assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'the estimate fits a phone');
  await p.locator('#tax-view-income').tap();await p.locator('#tax-rates').waitFor();
  assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'fits a phone');
+ await p.locator('#tax-view-receipts').tap();await p.locator('#tax-remits .tax-inv-item').first().waitFor();await p.locator('#tax-remit-new').tap();await p.locator('#tax-remit-form').waitFor();
+ assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'Receipts fits a phone');
  assert.deepEqual(problems,[]);
- console.log('PASS: tax page (nav, empty prompt, handoff case ₹26,10,040, warnings, focus kept, $55 raise from January only, bad number refused, old-regime tab with capped 80C, keyboard tabs, save and reload, tax payments recorded from the bank, dismissed, added with a PAN refused, edited and removed, shortfalls and interest, rate history (assumptions’ rate brought over, same-date rate refused, a later rate changes only its months, removed), invoices (pre-filled rate and due date, used number refused, sent, paid after fees, edited, removed), older-tab save keeps all tax data), phone layout, no CSP violations.');
+ console.log('PASS: tax page (nav, empty prompt, handoff case ₹26,10,040, warnings, focus kept, $55 raise from January only, bad number refused, old-regime tab with capped 80C, keyboard tabs, save and reload, tax payments recorded from the bank, dismissed, added with a PAN refused, edited and removed, shortfalls and interest, rate history (assumptions’ rate brought over, same-date rate refused, a later rate changes only its months, removed), invoices (pre-filled rate and due date, used number refused, sent, paid after fees, edited, removed), transfers from abroad (a client payment with its FIRC copy, a PAN refused, own money as a transfer, the rate check, held abroad), older-tab save keeps all tax data), phone layout, no CSP violations.');
 }finally{await browser.close();if(created)await remove().catch(()=>{});}

@@ -5,8 +5,8 @@ import type { PoolClient } from 'pg';
 import { config } from './config.js';
 import { encryptFile, decryptFile } from './file-crypto.js';
 const shape=(row:any)=>({state:row.state,revision:row.revision,updatedAt:row.updated_at.toISOString()});
-// Files are statement originals and receipt photos (on transactions, or waiting in the receipts inbox).
-const fileIds=(s:any):string[]=>[...(s?.statements||[]).map((x:any)=>x.fileId),...(s?.transactions||[]).flatMap((t:any)=>(t.receipts||[]).map((r:any)=>r.id)),...(s?.receipts||[]).map((r:any)=>r.fileId)].filter(Boolean);
+// Files are statement originals, receipt photos (on transactions, or waiting in the receipts inbox) and FIRC copies.
+const fileIds=(s:any):string[]=>[...(s?.statements||[]).map((x:any)=>x.fileId),...(s?.transactions||[]).flatMap((t:any)=>(t.receipts||[]).map((r:any)=>r.id)),...(s?.receipts||[]).map((r:any)=>r.fileId),...(s?.remittances||[]).map((r:any)=>r.fircFileId)].filter(Boolean);
 // How many earlier versions of a ledger are kept for undo. Files you remove are still deleted straight away.
 export const keptVersions=30;
 async function lock(client:PoolClient,owner:string){
@@ -27,7 +27,7 @@ export class LedgerService{
    if(before.state.schemaVersion===2&&!Array.isArray(input.state?.accounts))throw new HttpException('This page uses an older ledger format. Reload the page before saving.',400);
    // Older open tabs and older exports must not silently erase newer account preferences/rules.
    const keep=(key:string)=>input.state?.[key]===undefined?before.state[key]:input.state[key];
-   return this.commit(client,owner,before,{...input.state,preferences:keep('preferences'),titleRules:keep('titleRules'),customCategories:keep('customCategories'),categoryOverrides:keep('categoryOverrides'),fundMatches:keep('fundMatches'),receipts:keep('receipts'),recurringDismissed:keep('recurringDismissed'),tagRules:keep('tagRules'),budgets:keep('budgets'),taxProfile:keep('taxProfile'),taxPayments:keep('taxPayments'),rates:keep('rates'),invoices:keep('invoices')},typeof input.action==='string'?input.action.slice(0,100):'Ledger updated');
+   return this.commit(client,owner,before,{...input.state,preferences:keep('preferences'),titleRules:keep('titleRules'),customCategories:keep('customCategories'),categoryOverrides:keep('categoryOverrides'),fundMatches:keep('fundMatches'),receipts:keep('receipts'),recurringDismissed:keep('recurringDismissed'),tagRules:keep('tagRules'),budgets:keep('budgets'),taxProfile:keep('taxProfile'),taxPayments:keep('taxPayments'),rates:keep('rates'),invoices:keep('invoices'),remittances:keep('remittances')},typeof input.action==='string'?input.action.slice(0,100):'Ledger updated');
   });
  }
  // Undo: put back the ledger as it was before a change (the latest, or an earlier one together with everything after
@@ -45,6 +45,7 @@ export class LedgerService{
    const {rows:files}=await client.query('SELECT id FROM files WHERE owner=$1',[owner]),owned=new Set(files.map((f:any)=>f.id)),state=structuredClone(version.state);let missing=0;
    for(const st of state.statements||[])if(st.fileId&&!owned.has(st.fileId)){delete st.fileId;missing++;}
    for(const t of state.transactions||[])if(t.receipts?.length){const kept=t.receipts.filter((r:any)=>owned.has(r.id));missing+=t.receipts.length-kept.length;if(kept.length)t.receipts=kept;else delete t.receipts;}
+   for(const r of state.remittances||[])if(r.fircFileId&&!owned.has(r.fircFileId)){delete r.fircFileId;missing++;}
    if(Array.isArray(state.receipts)){const kept=state.receipts.filter((r:any)=>!r.fileId||owned.has(r.fileId));missing+=state.receipts.length-kept.length;state.receipts=kept;}
    return {...await this.commit(client,owner,before,state,action.slice(0,100)),undid:plain,missingFiles:missing};
   });
@@ -62,7 +63,7 @@ export class LedgerService{
   const retained=new Set(fileIds(state));
   const removed=new Set<string>(fileIds(before.state).filter((id:string)=>!retained.has(id)));
   const {rows}=await client.query('UPDATE ledgers SET state=$2,revision=revision+1,updated_at=now() WHERE owner=$1 RETURNING *',[owner,JSON.stringify(state)]);
-  if(state.initialized&&!state.transactions.length&&!state.statements.length&&!state.rules.length&&!state.receipts.length){
+  if(state.initialized&&!state.transactions.length&&!state.statements.length&&!state.rules.length&&!state.receipts.length&&!state.remittances?.length){
    // Starting over deletes every file and the history with them.
    for(const f of files)removed.add(f.id);await client.query('DELETE FROM ledger_versions WHERE owner=$1',[owner]);
   }else{
