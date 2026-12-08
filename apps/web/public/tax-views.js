@@ -5,6 +5,7 @@ import {rateOn} from './income-tax.js';
 import {effectiveRates,invoiceDraft,invoiceSummary,invoiceAmount,addDays,paymentTermDays} from './contracting.js';
 import {toInr,feeInr,fxCheck,yearRemittances,linkedCredit,unmatchedCredits,remittanceSummary} from './remittances.js';
 import {businessHeads,paymentMethods,headLabel,allowable,suggestBusiness,businessSuggestions,businessExpenses,methodOf} from './business.js';
+import {assetBlocks,depreciationSchedule,daysInUse,businessCost,assetPayments} from './depreciation.js';
 import {fmtDate,istDate} from './format.js';
 import {btn,field,input,select,options} from './ui.js';
 // The Tax page: your assumptions for the year (hours, rate, a raise, the exchange rate, expenses and receipts so far),
@@ -18,12 +19,13 @@ export function createTaxViews({getState,money,esc,icon,save=null,render=()=>{},
  const profile=()=>draft||saved();
  // "Not this" on a suggested payment is saved at once, so it never makes the assumptions dirty.
  // Lists of suggestions you dismissed are saved at once, so they never make the assumptions dirty.
- const dismissed=['notPayments','notRemittances','notBusiness'];
+ const dismissed=['notPayments','notRemittances','notBusiness','openingWdv']; // and the opening WDV, saved from the Assets tab
  const assumed=p=>JSON.stringify({...p,...Object.fromEntries(dismissed.map(k=>[k,undefined]))});
  const dirty=()=>!!draft&&assumed(draft)!==assumed(saved());
  let editing=null; // the id of the tax payment being edited
  let view='estimate',invoiceForm=null; // the page tab, and the invoice being added or edited ({id?, values})
  let expenseForm=null,expenseQuery=''; // the payment whose business share is being set ({id, values}), and the search for one to add
+ let assetForm=null; // the asset being added or edited ({id?, values})
  let remitForm=null,fileStatus=null; // the transfer being added or edited ({id?, values}), and whether stored files are encrypted
  const today=()=>istDate();
  const $=s=>document.querySelector(s);
@@ -260,12 +262,46 @@ export function createTaxViews({getState,money,esc,icon,save=null,render=()=>{},
     ${expenseForm?expenseFormHtml():`<div class="settings-body tax-exp-search"><h3>Add a payment</h3>${field('Search this year’s payments',input({type:'search',id:'tax-exp-q',autocomplete:'off',placeholder:'e.g. broadband, github, ca fees',value:expenseQuery}))}
      <div id="tax-exp-matches">${matches.map(t=>`<div class="report-line tax-found"><span>${fmtDate(t.date)} · ${label(t)} <small class="sub">${esc(t.category)}</small></span><span class="tax-line-actions"><b>${money(-t.amount)}</b>${btn('Add',{data:{'exp-edit':t.id}})}</span></div>`).join('')}${q.length>=2&&!matches.length?'<p class="sub">No payments match.</p>':''}</div></div>`}</div>`;
  }
+ // Assets: what you bought for work, depreciated by block on the written-down value.
+ const blockLabel=Object.fromEntries(assetBlocks.map(b=>[b.id,b.label]));
+ function assetFormHtml(year){
+  const v=assetForm.values,st=getState(),taken=assetPayments(st);taken.delete(v.transactionId);
+  const buys=st.transactions.filter(t=>t.amount<=-500000&&t.date>=`${year}-04-01`&&t.date<=`${year+1}-03-31`&&!taken.has(t.id)).sort((a,b)=>a.amount-b.amount).slice(0,60);
+  return `<form class="settings-body tax-pay-form" id="tax-asset-form" novalidate><h3>${assetForm.id?`Edit ${esc(v.name||'asset')}`:'Add an asset'}</h3><div class="form-grid">
+   ${field('Bought with',select({name:'transactionId'},options([{value:'',label:'Not from your bank'},...buys.map(t=>({value:t.id,label:`${fmtDate(t.date)} · ${transactionLabel(t,st.titleRules||[]).title} · ${money(-t.amount)}`}))],v.transactionId||'')))}
+   ${field('What it is',input({type:'text',name:'name',maxlength:120,autocomplete:'off',required:true,value:v.name||'',placeholder:'e.g. MacBook Pro 14'}))}
+   ${field('Block',select({name:'block'},options(assetBlocks.map(b=>({value:b.id,label:`${b.label} · ${rulesFor(year).depreciation[b.id]}%`})),v.block||'computers')))}
+   ${field('Cost (₹)',input({type:'text',name:'cost',inputmode:'decimal',autocomplete:'off',required:true,value:show(v.costPaise,100)}))}${field('<span>Put to use on <small class="sub">half rate if under 180 days</small></span>',input({type:'date',name:'putToUseOn',required:true,value:v.putToUseOn||''}))}
+   ${field('<span>Business share (%) <small class="sub">your real use</small></span>',input({type:'text',name:'pct',inputmode:'numeric',autocomplete:'off',required:true,value:String(v.businessPct??100)}))}
+   ${field('<span>Sold or given away on <small class="sub">optional</small></span>',input({type:'date',name:'disposedOn',value:v.disposedOn||''}))}${field('<span>Sale price (₹) <small class="sub">optional</small></span>',input({type:'text',name:'sale',inputmode:'decimal',autocomplete:'off',value:show(v.salePaise,100)}))}</div>
+   <div class="tax-actions">${btn(assetForm.id?'Save asset':'Add asset',{variant:'primary',type:'submit',id:'tax-asset-save'})}${btn('Cancel',{type:'button',id:'tax-asset-cancel'})}</div></form>`;
+ }
+ function assetsView(year){
+  const st=getState(),d=depreciationSchedule(st,{year}),r=rulesFor(year),w=st.taxProfile?.openingWdv||{},list=[...(st.assets||[])].sort((a,b)=>a.putToUseOn<b.putToUseOn?1:-1);
+  const half=list.filter(a=>a.putToUseOn>=`${year}-04-01`&&a.putToUseOn<=`${year+1}-03-31`&&daysInUse(a.putToUseOn,year)<r.depreciation.halfRateUnderDays);
+  const status=a=>a.disposedOn?`<span class="pill">Sold ${fmtDate(a.disposedOn)}</span>`:a.putToUseOn<`${year}-04-01`?'<span class="pill">In opening WDV</span>':half.includes(a)?`<span class="pill review">${icon('alert',11)} Half rate this year</span>`:'<span class="pill ok">Full rate</span>';
+  const actions=a=>`<span class="tax-line-actions">${btn('Edit',{data:{'asset-edit':a.id}})}${btn(icon('trash',13),{data:{'asset-remove':a.id},attrs:{'aria-label':`Remove ${a.name}`}})}</span>`;
+  const rows=list.map(a=>`<tr><td>${esc(a.name)}<br><small class="sub">${esc(blockLabel[a.block])}</small></td><td class="tax-sec">${fmtDate(a.putToUseOn)}</td><td class="amount tax-sec">${money(a.costPaise)}</td><td class="amount">${a.businessPct}%</td><td>${status(a)}</td><td>${actions(a)}</td></tr>`).join('');
+  const items=list.map(a=>`<div class="tax-inv-item"><div class="tax-inv-top"><span><b>${esc(a.name)}</b> <small class="sub">${fmtDate(a.putToUseOn)}</small></span><b>${money(businessCost(a))}</b></div><div class="tax-inv-meta">${status(a)}<small class="sub">${esc(blockLabel[a.block])} · ${a.businessPct}% of ${money(a.costPaise)}</small></div>${actions(a)}</div>`).join('');
+  const block=b=>`<div class="tax-block"><div class="report-label">${esc(b.label)} · ${b.rate}%</div>${line('Opening WDV',money(b.opening))}${b.additions?line(`Added this year${b.halfAdditions?` <small class="sub">${money(b.halfAdditions)} at half rate (under ${r.depreciation.halfRateUnderDays} days)</small>`:''}`,money(b.additions)):''}
+   ${b.sales?line('Less sale proceeds','−'+money(b.sales)):''}${line(`<b>Depreciation</b> <small class="sub">${b.rate}%${b.halfAdditions?` and ${b.rate/2}%`:''}</small>`,`<b>${money(b.depreciation)}</b>`,'subtotal')}${line('Closing WDV <small class="sub">next year’s opening</small>',money(b.closing))}
+   ${b.gain?`<p class="insight">${icon('alert',12)} Sales exceed the block by ${money(b.gain)}: a short-term capital gain, not depreciation. Ask your CA.</p>`:''}</div>`;
+  return `<div class="metrics">${metric('Depreciation this year',money(d.total,true),'leaf',`Section ${esc(r.sections.depreciation.old)} / ${esc(r.sections.depreciation.new)} (unconfirmed)`)}${metric('Assets',String(list.length),'folder',`${list.filter(a=>!a.disposedOn).length} in use`)}
+    ${metric('Closing WDV',money(d.closing,true),'wallet','Carried to next year')}${metric('At half rate',String(half.length),'calendar',half.length?half.map(a=>esc(a.name)).join(', '):`Put to use ${r.depreciation.halfRateUnderDays}+ days before 31 March`,half.length>0)}</div>
+   <div class="card tax-depreciation" id="tax-depreciation"><div class="card-head"><div><h2>Depreciation by block</h2><p class="sub">${esc(r.yearLabel)}. Written-down value: each block’s opening value plus this year’s business share of purchases, less sales.</p></div></div>
+    ${d.blocks.length?d.blocks.map(block).join(''):'<p class="insight">No assets or opening values yet.</p>'}
+    <form class="settings-body tax-pay-form" id="tax-wdv-form" novalidate><h3>Opening WDV on 1 April ${year} <small class="sub">from last year’s return or your CA</small></h3><div class="form-grid">${assetBlocks.map(b=>field(`${esc(b.label)} (₹)`,input({type:'text',name:b.id,inputmode:'decimal',autocomplete:'off',value:show(w[b.id],100)}))).join('')}</div>
+    <div class="tax-actions">${btn('Save opening values',{variant:'primary',type:'submit',id:'tax-wdv-save'})}</div></form></div>
+   <div class="card tax-invoices tax-assets" id="tax-assets"><div class="table-toolbar"><div><h2>Assets</h2><p class="sub">Laptops, monitors, furniture and other things that last. A purchase linked here is depreciated, never also counted as an expense.</p></div>${assetForm?'':btn(`${icon('plus',13)} Add an asset`,{variant:'primary',id:'tax-asset-new'})}</div>
+    ${list.length?`<div class="table-wrap"><table><thead><tr><th>Asset</th><th class="tax-sec">Put to use</th><th class="amount tax-sec">Cost</th><th class="amount">Business</th><th>This year</th><th></th></tr></thead><tbody>${rows}</tbody></table></div><div class="tax-inv-list">${items}</div>`:'<p class="insight">No assets yet.</p>'}
+    ${assetForm?assetFormHtml(year):''}</div>`;
+ }
  function receiptsView(year){return `${remitMetrics(year)}${unmatchedCard(year)}${remitCard(year)}`;}
- function pageTabs(){return `<div class="tax-tabs tax-page-tabs" role="tablist" aria-label="Tax page">${[['estimate','Estimate'],['income','Income'],['receipts','Receipts'],['expenses','Expenses']].map(([k,label])=>`<button type="button" role="tab" id="tax-view-${k}" aria-selected="${view===k}" tabindex="${view===k?0:-1}" data-tax-view="${k}">${label}</button>`).join('')}</div>`;}
+ function pageTabs(){return `<div class="tax-tabs tax-page-tabs" role="tablist" aria-label="Tax page">${[['estimate','Estimate'],['income','Income'],['receipts','Receipts'],['expenses','Expenses'],['assets','Assets']].map(([k,label])=>`<button type="button" role="tab" id="tax-view-${k}" aria-selected="${view===k}" tabindex="${view===k?0:-1}" data-tax-view="${k}">${label}</button>`).join('')}</div>`;}
  function page(){
   const p=profile(),year=profileYear(p,today());
   return `<div class="tax-page"><div class="review-strip tax-disclaimer">${icon('alert',18)}<div><b>Estimates, not tax advice.</b><p>These figures follow ${esc(year?rulesFor(year).act:'the Income-tax Act')} as entered in Ledger. A CA has not confirmed them yet, so check with your CA before you pay or file. <span class="pill review">Unverified rules</span></p></div></div>
-   ${year===null?'':pageTabs()}${year!==null&&view==='income'?incomeView(year):year!==null&&view==='receipts'?receiptsView(year):year!==null&&view==='expenses'?expensesView(year):`${year===null?'':assumptions(p,year)}<div id="tax-results">${results()}</div>${year===null?'':paymentsCard(year)}<div id="tax-months-wrap">${year===null?'':monthsBlock()}</div>`}</div>`;
+   ${year===null?'':pageTabs()}${year!==null&&view==='income'?incomeView(year):year!==null&&view==='receipts'?receiptsView(year):year!==null&&view==='expenses'?expensesView(year):year!==null&&view==='assets'?assetsView(year):`${year===null?'':assumptions(p,year)}<div id="tax-results">${results()}</div>${year===null?'':paymentsCard(year)}<div id="tax-months-wrap">${year===null?'':monthsBlock()}</div>`}</div>`;
  }
  // Typing refreshes the results without redrawing the form, so the field keeps focus.
  function refresh(){const r=$('#tax-results');if(!r)return;const focus=document.activeElement?.dataset?.tax,at=document.activeElement?.selectionStart;r.innerHTML=results();bindResults();const m=$('#tax-months-wrap');if(m)m.innerHTML=monthsBlock();
@@ -295,14 +331,14 @@ export function createTaxViews({getState,money,esc,icon,save=null,render=()=>{},
  async function submit(e){
   e?.preventDefault();if(!dirty()||busy||!save)return;busy=true;
   const s=getState(),before=s.taxProfile,year=profileYear(profile(),today());
-  s.taxProfile={...structuredClone(draft),...(year?{year}:{})};for(const k of dismissed){delete s.taxProfile[k];if(before?.[k]?.length)s.taxProfile[k]=before[k];}
+  s.taxProfile={...structuredClone(draft),...(year?{year}:{})};for(const k of dismissed){delete s.taxProfile[k];if(before?.[k]!==undefined)s.taxProfile[k]=before[k];}
   try{if(await save('Tax assumptions updated')){draft=null;render();toast('Tax assumptions saved');}else if(getState().taxProfile===s.taxProfile){if(before===undefined)delete getState().taxProfile;else getState().taxProfile=before;}}
   finally{busy=false;refresh();}
  }
  // Payments are saved as soon as you record, edit or remove one. A failed save puts the ledger back (see save()).
  async function store(change,action,message,onSaved){
   if(busy||!save)return;busy=true;
-  try{change(getState());if(await save(action)){editing=null;invoiceForm=null;remitForm=null;expenseForm=null;onSaved?.();toast(message);}render();}finally{busy=false;}
+  try{change(getState());if(await save(action)){editing=null;invoiceForm=null;remitForm=null;expenseForm=null;assetForm=null;onSaved?.();toast(message);}render();}finally{busy=false;}
  }
  function bindPayments(){
   const card=$('#tax-payments');if(!card)return;const year=profileYear(profile(),today());
@@ -329,7 +365,7 @@ export function createTaxViews({getState,money,esc,icon,save=null,render=()=>{},
   document.querySelectorAll('[data-tax-view]').forEach(el=>el.onclick=async()=>{if(view===el.dataset.taxView)return;
    // Whether a FIRC copy can be stored depends on the server's file encryption; ask once, before the tab is drawn.
    if(el.dataset.taxView==='receipts'&&fileStatus===null&&api)fileStatus=await api('/api/files/status').catch(()=>({keyConfigured:false}));
-   view=el.dataset.taxView;invoiceForm=null;remitForm=null;expenseForm=null;render();$(`#tax-view-${view}`)?.focus();});
+   view=el.dataset.taxView;invoiceForm=null;remitForm=null;expenseForm=null;assetForm=null;render();$(`#tax-view-${view}`)?.focus();});
   const tabs=[...document.querySelectorAll('.tax-page-tabs [data-tax-view]')];
   tabs.forEach((el,i)=>el.onkeydown=e=>{if(!['ArrowLeft','ArrowRight','Home','End'].includes(e.key))return;e.preventDefault();tabs[e.key==='Home'?0:e.key==='End'?tabs.length-1:(i+(e.key==='ArrowRight'?1:-1)+tabs.length)%tabs.length].click();});
  }
@@ -455,13 +491,38 @@ export function createTaxViews({getState,money,esc,icon,save=null,render=()=>{},
    const b=clean({head:f('head').value,pct:n,method:f('method').value,gst:f('gst').checked});
    store(s=>{s.transactions=s.transactions.map(x=>x.id===t.id?apply(x,b):x);},'Business expense saved',`${headLabel(b.head)}: ${n}% of ${money(-t.amount)}`,()=>{expenseQuery='';});};
  }
+ function bindAssets(){
+  const year=profileYear(profile(),today()),st=()=>getState(),find=id=>(st().assets||[]).find(a=>a.id===id);
+  const open=values=>{assetForm=values;render();$('#tax-asset-form [name="transactionId"]')?.focus();};
+  $('#tax-asset-new')?.addEventListener('click',()=>open({values:{block:'computers',businessPct:100}}));
+  document.querySelectorAll('[data-asset-edit]').forEach(el=>el.onclick=()=>{const a=find(el.dataset.assetEdit);if(a)open({id:a.id,values:{...a}});});
+  document.querySelectorAll('[data-asset-remove]').forEach(el=>el.onclick=()=>{const a=find(el.dataset.assetRemove);if(a)store(s=>{s.assets=s.assets.filter(x=>x.id!==a.id);},'Asset removed',`${a.name} removed. Undo with Ctrl+Z.`);});
+  const wdv=$('#tax-wdv-form');
+  if(wdv)wdv.onsubmit=e=>{e.preventDefault();wdv.querySelectorAll('[aria-invalid]').forEach(el=>el.removeAttribute('aria-invalid'));const out={};
+   for(const b of assetBlocks){const v=parse(wdv.querySelector(`[name="${b.id}"]`).value,100);if(v===null)return refuse(wdv,b.id,'Enter the opening value in rupees, or leave it empty.');if(v)out[b.id]=v;}
+   store(s=>{const p={...(s.taxProfile||{})};if(Object.keys(out).length)p.openingWdv=out;else delete p.openingWdv;s.taxProfile=p;},'Opening WDV saved','Opening values saved');};
+  const form=$('#tax-asset-form');if(!form)return;
+  const f=name=>form.querySelector(`[name="${name}"]`);
+  // Choosing the payment fills in what you paid and when, unless you typed them.
+  f('transactionId').addEventListener('change',()=>{const t=st().transactions.find(x=>x.id===f('transactionId').value);if(!t)return;if(!f('cost').value)f('cost').value=show(-t.amount,100);if(!f('putToUseOn').value)f('putToUseOn').value=t.date;if(!f('name').value)f('name').value=transactionLabel(t,st().titleRules||[]).title.slice(0,120);});
+  $('#tax-asset-cancel').onclick=()=>{assetForm=null;render();};
+  form.onsubmit=e=>{e.preventDefault();form.querySelectorAll('[aria-invalid]').forEach(el=>el.removeAttribute('aria-invalid'));const v=Object.fromEntries(new FormData(form)),id=assetForm.id||crypto.randomUUID();
+   const name=String(v.name||'').trim();if(!name)return refuse(form,'name','Say what the asset is.');if(/[A-Z]{5}[0-9]{4}[A-Z]/i.test(name))return refuse(form,'name','The name can’t hold a PAN.');
+   const cost=parse(v.cost,100);if(!cost)return refuse(form,'cost','Enter what it cost, above zero.');
+   if(!isDay(v.putToUseOn))return refuse(form,'putToUseOn','Enter the date you started using it.');
+   const pct=/^\d{1,3}$/.test(String(v.pct).trim())?Number(v.pct):0;if(pct<1||pct>100)return refuse(form,'pct','Enter the business share as a whole number from 1 to 100.');
+   if(v.disposedOn&&(!isDay(v.disposedOn)||v.disposedOn<v.putToUseOn))return refuse(form,'disposedOn','The sale date can’t be before it was put to use.');
+   const sale=v.disposedOn?parse(v.sale||'',100):undefined;if(sale===null)return refuse(form,'sale','Enter the sale price in rupees, or leave it empty.');if(!v.disposedOn&&String(v.sale||'').trim())return refuse(form,'disposedOn','Enter the date it was sold.');
+   const asset={id,name,block:assetBlocks.some(b=>b.id===v.block)?v.block:'computers',costPaise:cost,putToUseOn:v.putToUseOn,businessPct:pct,...(v.transactionId?{transactionId:v.transactionId}:{}),...(v.disposedOn?{disposedOn:v.disposedOn,...(sale!==undefined?{salePaise:sale}:{})}:{})};
+   store(s=>{s.assets=[...(s.assets||[]).filter(a=>a.id!==id),asset];},assetForm.id?'Asset updated':'Asset added',`${name}: ${money(businessCost(asset))} in ${blockLabel[asset.block]}`);};
+ }
  function bind(){
-  bindView();if(view==='expenses'){bindExpenses();return;}if(view==='income'){bindIncome();return;}if(view==='receipts'){bindReceipts();return;}
+  bindView();if(view==='assets'){bindAssets();return;}if(view==='expenses'){bindExpenses();return;}if(view==='income'){bindIncome();return;}if(view==='receipts'){bindReceipts();return;}
   bindPayments();
   const f=$('#tax-form');if(!f)return;bindInputs(f);f.onsubmit=submit;
   const discard=$('#tax-discard');if(discard)discard.onclick=e=>{e.preventDefault();draft=null;tab=null;render();};
   bindResults();
  }
- function leave(){if(busy)return false;if(dirty()&&!confirm('Discard your unsaved tax assumptions?'))return false;draft=null;tab=null;editing=null;invoiceForm=null;remitForm=null;expenseForm=null;return true;}
+ function leave(){if(busy)return false;if(dirty()&&!confirm('Discard your unsaved tax assumptions?'))return false;draft=null;tab=null;editing=null;invoiceForm=null;remitForm=null;expenseForm=null;assetForm=null;return true;}
  return {page,bind,leave,dirty};
 }

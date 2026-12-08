@@ -6,7 +6,8 @@ import {defaultPreferences,dashboardCards,reportCards} from './preferences.js';
 import {validTags} from './tags.js';
 import {taxYears} from './tax-rules.js';
 import {businessHeadIds} from './business.js';
-export type LedgerState={schemaVersion:number;accounts:any[];transactions:any[];statements:any[];rules:any[];initialized:boolean;preferences:any;titleRules:any[];customCategories:any[];categoryOverrides:Record<string,any>;recurringDismissed:{key:string;payee:string;at:string}[];tagRules:{id:string;mode:string;keyword:string;tag:string}[];budgets:{category:string;amount:number}[];fundMatches:{scheme:string;code:number|null}[];receipts:any[];taxProfile?:any;taxPayments?:any[];rates?:any[];invoices?:any[];remittances?:any[]};
+import {assetBlockIds} from './depreciation.js';
+export type LedgerState={schemaVersion:number;accounts:any[];transactions:any[];statements:any[];rules:any[];initialized:boolean;preferences:any;titleRules:any[];customCategories:any[];categoryOverrides:Record<string,any>;recurringDismissed:{key:string;payee:string;at:string}[];tagRules:{id:string;mode:string;keyword:string;tag:string}[];budgets:{category:string;amount:number}[];fundMatches:{scheme:string;code:number|null}[];receipts:any[];taxProfile?:any;taxPayments?:any[];rates?:any[];invoices?:any[];remittances?:any[];assets?:any[]};
 export class InputError extends Error{status=400}
 const fail=(m:string):never=>{throw new InputError(m)};
 const string=(v:unknown,max:number)=>typeof v==='string'&&v.length<=max;
@@ -37,6 +38,8 @@ function cleanTaxProfile(p:any){
  }
  // Bank debits you said are not tax payments, so they are no longer suggested.
  if(p.notPayments!==undefined){if(!Array.isArray(p.notPayments)||p.notPayments.length>500||!p.notPayments.every(id)||new Set(p.notPayments).size!==p.notPayments.length)fail(bad);if(p.notPayments.length)out.notPayments=[...p.notPayments];}
+ // Each block's written-down value at the start of the year, from last year's return.
+ if(p.openingWdv!==undefined){if(!plain(p.openingWdv))fail(bad);const w=pick(p.openingWdv,Object.fromEntries(assetBlockIds.map((k:string)=>[k,(v:unknown)=>whole(v,1e14)])));if(Object.keys(w).length)out.openingWdv=w;}
  // Payments you said are not business expenses, so they are no longer suggested.
  if(p.notBusiness!==undefined){if(!Array.isArray(p.notBusiness)||p.notBusiness.length>2000||!p.notBusiness.every(id)||new Set(p.notBusiness).size!==p.notBusiness.length)fail(bad);if(p.notBusiness.length)out.notBusiness=[...p.notBusiness];}
  // Bank credits you said are not money from abroad, so they are no longer listed as unmatched.
@@ -191,8 +194,21 @@ export function validateLedger(input:any):LedgerState{
   return {id:r.id,kind:r.kind,...(r.sentOn?{sentOn:r.sentOn}:{}),creditedOn:r.creditedOn,usdCents:r.usdCents,...(r.feeAmount?{feeAmount:r.feeAmount,feeCurrency:r.feeCurrency==='INR'?'INR':'USD'}:{}),rateE4:r.rateE4,inrPaise:r.inrPaise,
    ...(covers.length?{invoiceIds:covers}:{}),...(r.fircRef?{fircRef:r.fircRef}:{}),...(r.fircFileId?{fircFileId:r.fircFileId}:{}),...(link?{transactionId:link}:{})};
  }).sort((a:any,b:any)=>a.creditedOn<b.creditedOn?-1:a.creditedOn>b.creditedOn?1:0);
+ // What you bought for work, depreciated by block. Only its business share enters the block. A sale needs the date it
+ // left your use, on or after the day it was put to use. A link to a missing or incoming transaction, or a second link
+ // to the same payment, is dropped.
+ if(input.assets!==undefined&&(!Array.isArray(input.assets)||input.assets.length>200))fail('Up to 200 assets are supported.');
+ const assetIds=new Set<string>(),bought=new Set<string>();
+ const assets=(input.assets||[]).map((a:any)=>{
+  if(!a||!id(a.id)||assetIds.has(a.id)||!string(a.name,120)||!a.name.trim()||!noPan(a.name)||!assetBlockIds.includes(a.block)||!Number.isSafeInteger(a.costPaise)||a.costPaise<=0||a.costPaise>1e14||!a.putToUseOn||!day(a.putToUseOn)
+   ||!Number.isInteger(a.businessPct)||a.businessPct<1||a.businessPct>100||!day(a.disposedOn)||(a.disposedOn&&a.disposedOn<a.putToUseOn)||(a.salePaise!==undefined&&(!a.disposedOn||!Number.isSafeInteger(a.salePaise)||a.salePaise<0||a.salePaise>1e14))||(a.transactionId!==undefined&&!id(a.transactionId)))
+   fail('Invalid asset. Enter a name, its block, the cost, the date it was put to use and its business share; a sale needs its date.');
+  const link=a.transactionId&&txnById.get(a.transactionId)?.amount<0&&!bought.has(a.transactionId)?a.transactionId:undefined;
+  assetIds.add(a.id);if(link)bought.add(link);
+  return {id:a.id,name:a.name.trim(),block:a.block,costPaise:a.costPaise,putToUseOn:a.putToUseOn,businessPct:a.businessPct,...(link?{transactionId:link}:{}),...(a.disposedOn?{disposedOn:a.disposedOn,...(a.salePaise!==undefined?{salePaise:a.salePaise}:{})}:{})};
+ }).sort((a:any,b:any)=>a.putToUseOn<b.putToUseOn?-1:a.putToUseOn>b.putToUseOn?1:0);
  // Recurring payments you marked as not recurring, by their series key.
  if(input.recurringDismissed!==undefined&&(!Array.isArray(input.recurringDismissed)||input.recurringDismissed.length>500))fail('Up to 500 payments can be marked as not recurring.');
  const keys=new Set<string>(),recurringDismissed=(input.recurringDismissed||[]).map((d:any)=>{if(!d||!string(d.key,400)||!d.key||keys.has(d.key)||!string(d.payee,160)||!string(d.at,40)||!Number.isFinite(Date.parse(d.at)))fail('Invalid recurring payment mark.');keys.add(d.key);return {key:d.key,payee:d.payee,at:d.at};});
- return {schemaVersion:2,accounts,transactions,statements,rules,initialized:!!input.initialized,preferences,titleRules,customCategories,categoryOverrides,fundMatches,receipts,recurringDismissed,tagRules,budgets,...(taxProfile?{taxProfile}:{}),...(taxPayments.length?{taxPayments}:{}),...(rates.length?{rates}:{}),...(invoices.length?{invoices}:{}),...(remittances.length?{remittances}:{})};
+ return {schemaVersion:2,accounts,transactions,statements,rules,initialized:!!input.initialized,preferences,titleRules,customCategories,categoryOverrides,fundMatches,receipts,recurringDismissed,tagRules,budgets,...(taxProfile?{taxProfile}:{}),...(taxPayments.length?{taxPayments}:{}),...(rates.length?{rates}:{}),...(invoices.length?{invoices}:{}),...(remittances.length?{remittances}:{}),...(assets.length?{assets}:{})};
 }
