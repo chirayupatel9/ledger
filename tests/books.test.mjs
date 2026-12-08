@@ -151,6 +151,21 @@ test('find and fix explains why a statement does not reconcile',()=>{
  // Two identical rows from the same import without balances can be two real payments: not flagged.
  assert.equal(statementDiagnosis({...gap,transactions:[tx('x1','s','2026-11-05',-500),tx('x2','s','2026-11-05',-500)]},'s').duplicates.length,0);
  assert.equal(statementDiagnosis(gap,'missing'),null);
+ // Add the missing row: the break's amount, dated between its neighbours, inserted before the later row in file order.
+ for(const newestFirst of [false,true]){
+  const m={accounts:[{id:'a',name:'Bank',type:'Savings'}],statements:[{id:'s',accountId:'a',name:'s.pdf',from:'2026-11-01',to:'2026-11-30',opening:100000,closing:70000,created:'2026-12-01T00:00:00Z'}],
+   transactions:[tx('m1','s','2026-11-02',-10000,90000),tx('m2','s','2026-11-10',-10000,70000)]};
+  if(newestFirst)m.transactions.reverse();
+  const g=statementDiagnosis(m,'s').missing;assert.deepEqual(g,{amount:-10000,before:newestFirst?'m1':'m2',from:'2026-11-02',to:'2026-11-10'});
+  m.transactions.splice(m.transactions.findIndex(t=>t.id===g.before),0,tx('new','s','2026-11-05',g.amount));
+  const after=statementDiagnosis(m,'s');assert.equal(after.difference,0);assert.equal(after.runningBreak,null);assert.equal(after.missing,null);
+ }
+ // No running balance and nothing counted twice: the whole difference, anywhere in the period.
+ const flat={accounts:[{id:'a',name:'Card',type:'Credit card'}],statements:[{id:'s',accountId:'a',name:'s.pdf',from:'2026-10-12',to:'2026-11-11',opening:0,closing:-500000,created:'2026-11-12T00:00:00Z'}],
+  transactions:[tx('c1','s','2026-10-20',-287850)]};
+ assert.deepEqual(statementDiagnosis(flat,'s').missing,{amount:-212150,before:null,from:'2026-10-12',to:'2026-11-11'});
+ // When rows were counted twice, deleting is the fix, not adding.
+ assert.equal(statementDiagnosis(bank,'oct').missing,null);
 });
 test('Indian narrations map to bookkeeping categories by direction',()=>{
  assert.equal(categories.length,colors.length);

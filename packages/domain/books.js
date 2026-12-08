@@ -110,8 +110,16 @@ export function statementDiagnosis(state,statementId){
  let runningBreak=null;const own=state.transactions.filter(t=>t.statementId===statementId),walk=own.length?statementBalances(own):null;
  if(walk?.mismatches.length){const i=walk.mismatches[0],idx=own.map((t,k)=>known(t.balance)?k:-1).filter(k=>k>=0),p=idx[idx.indexOf(i)-1];
   let between=0;if(walk.ascending){for(let k=p+1;k<=i;k++)between+=own[k].amount;}else{for(let k=p;k<i;k++)between-=own[k].amount;}
-  const expected=own[p].balance+between;runningBreak={after:own[p],row:own[i],expected,printed:own[i].balance,delta:own[i].balance-expected};}
+  const expected=own[p].balance+between;runningBreak={after:own[p],row:own[i],expected,printed:own[i].balance,delta:own[i].balance-expected,
+  // the missing row's own amount: walking a newest-first file backwards flips the sign of the gap
+  gap:walk.ascending?own[i].balance-expected:expected-own[i].balance};}
  const exact=difference?rows.filter(t=>t.amount===-difference).slice(0,5):[];
+ // A row to add when one is missing: where the running balance breaks, the gap's amount, dated between the two rows
+ // either side of it and inserted just before the later one in file order, so the balance walk includes it (whichever
+ // way the file runs); otherwise, when nothing was counted twice or across a cut-off, the whole difference, in period.
+ const missing=runningBreak?{amount:runningBreak.gap,before:runningBreak.row.id,
+   from:runningBreak.after.date<runningBreak.row.date?runningBreak.after.date:runningBreak.row.date,to:runningBreak.after.date<runningBreak.row.date?runningBreak.row.date:runningBreak.after.date}
+  :difference&&!duplicates.length&&!cutoff.length?{amount:difference,before:null,from:span.from,to:span.to}:null;
  return {statement:{id:s.id,name:s.name,from:span.from,to:span.to,confirmed:span.confirmed,opening:s.opening,closing:s.closing,fileId:s.fileId},
-  difference,sum,rows,duplicates,cutoff,runningBreak,exact};
+  difference,sum,rows,duplicates,cutoff,runningBreak,exact,missing};
 }
