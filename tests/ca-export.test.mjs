@@ -13,7 +13,7 @@ const state={accounts:[account],
   {id:'B',kind:'own',creditedOn:'2026-12-01',usdCents:200000,feeAmount:15000,feeCurrency:'INR',rateE4:945000,inrPaise:18885000}],
  transactions:[txn('t1','2026-11-05','NEFT CR WISE PAYMENTS',855397.17),txn('b1','2026-05-05','=HYPERLINK("http://x")',-1179,{business:{head:'internet',pct:60,method:'upi',gst:true}}),
   txn('c1','2026-07-01','CASH PAID TO RAJU',-6000,{business:{head:'home-office',pct:100,method:'cash'}}),txn('c2','2026-07-01','CASH PAID TO RAJU',-5000,{business:{head:'home-office',pct:100,method:'cash'}})],
- assets:[{id:'a1',name:'MacBook Pro',block:'computers',costPaise:r(180000),putToUseOn:'2026-10-15',businessPct:100},{id:'a0',name:'Old ThinkPad',block:'computers',costPaise:r(90000),putToUseOn:'2023-06-01',businessPct:100,disposedOn:'2026-12-01',salePaise:r(20000)}],
+ assets:[{id:'a2',name:'Next monitor',block:'computers',costPaise:r(30000),putToUseOn:'2027-04-02',businessPct:100},{id:'a1',name:'MacBook Pro',block:'computers',costPaise:r(180000),putToUseOn:'2026-10-15',businessPct:100},{id:'a0',name:'Old ThinkPad',block:'computers',costPaise:r(90000),putToUseOn:'2023-06-01',businessPct:100,disposedOn:'2026-12-01',salePaise:r(20000)}],
  taxPayments:[{id:'p1',paidOn:'2026-06-10',amountPaise:r(330000),kind:'advance',challanRef:'0510308-1'}],
  rates:[{id:'r',effectiveFrom:'2026-04-01',centsPerHour:4500}],
  taxProfile:{year:2026,regime:'new',method:'actual',scenario:{fromMonth:'2026-05',hoursPerMonth:20000,rateE4:950000,expensesPaise:r(400000)},openingWdv:{computers:r(50000)}}};
@@ -41,6 +41,7 @@ test('depreciation: the block schedule and the asset register',()=>{
  const text=csvText(depreciationRows(state,{year:2026}));
  assert.match(text,/"Computers and software","40",50000\.00,0\.00,180000\.00,20000\.00,48000\.00,162000\.00,0\.00/,'40% of ₹30,000 + 20% of ₹1,80,000');
  assert.match(text,/"MacBook Pro","Computers and software","2026-10-15","168",180000\.00,"100",180000\.00,"Yes","",""/);
+ assert.match(text,/"Next monitor","Computers and software","2027-04-02","",30000\.00,"100",30000\.00,"Next year"/);
  assert.match(text,/"Old ThinkPad","Computers and software","2023-06-01","",90000\.00,"100",90000\.00,"In opening WDV","2026-12-01",20000\.00/);
 });
 
