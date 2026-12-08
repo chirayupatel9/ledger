@@ -70,6 +70,13 @@ try {
  ALTER TABLE signup_invites ALTER COLUMN token SET NOT NULL;
  INSERT INTO ledger_migrations(version) VALUES(8);
  `);}
+ // Stored files encrypted at rest: the id of the key a row was encrypted with (file-crypto.ts), or NULL for a file stored
+ // before encryption (or on a server without a key). Additive: existing rows stay as they are until encrypt-files runs.
+ const fileKeyMigration=await client.query('SELECT version FROM ledger_migrations WHERE version=9');
+ if(!fileKeyMigration.rowCount){await client.query(`
+ ALTER TABLE files ADD COLUMN key_id text;
+ INSERT INTO ledger_migrations(version) VALUES(9);
+ `);}
  // Optionally run apps/api as a non-superuser role (it connects as LEDGER_APP_USER; see compose.yaml). The superuser
  // the migrations run as creates it and grants DML on the schema, every time and idempotently so later tables are
  // covered. Default privileges cover tables future migrations add (they are created by this same superuser).
