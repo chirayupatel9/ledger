@@ -76,3 +76,42 @@ export function statementOverlap(state,accountId,rows,{from,to,opening,closing}=
  }
  return {matched,overlaps:overlaps.map(({id,name,from,to})=>({id,name,from,to})),trim};
 }
+// Why a statement doesn't reconcile, for the books check's Find and fix. Rows are counted exactly as the check counts
+// them: every row of the account dated in the statement's period. It finds rows counted twice (same date and amount,
+// and the same running balance when both show one; without one, only across two imports or an import and a phone
+// entry), rows at a cut-off (printed on one statement but dated in another's period, often a purchase the bank posted a
+// few days later, so the wrong statement counts it), the first place the statement's own running balance stops
+// following its rows, and rows exactly the size of the difference.
+export function statementDiagnosis(state,statementId){
+ const s=state.statements.find(x=>x.id===statementId);if(!s)return null;
+ const books=accountBooks(state,s.accountId),span=books.statements.find(x=>x.id===statementId);if(!span)return null;
+ const spans=new Map(books.statements.map(x=>[x.id,x])),inside=(t,p)=>!!p&&t.date>=p.from&&t.date<=p.to;
+ const order=new Map(state.transactions.map((t,i)=>[t.id,i])),created=id=>state.statements.find(x=>x.id===id)?.created||'';
+ const rows=state.transactions.filter(t=>t.accountId===s.accountId&&inside(t,span)).sort((a,b)=>a.date.localeCompare(b.date)||order.get(a.id)-order.get(b.id));
+ const difference=books.checks[statementId]??null,sum=rows.reduce((v,t)=>v+t.amount,0);
+ // Counted twice. The suggested extra row is never one with a receipt (deleting it would delete the receipt's file);
+ // otherwise it is the one not from this statement, or else the later import.
+ const source=t=>t.statementId||'phone',used=new Set(),duplicates=[];
+ for(let i=0;i<rows.length;i++)for(let j=i+1;j<rows.length&&rows[j].date===rows[i].date;j++){
+  const a=rows[i],b=rows[j];if(used.has(a.id)||used.has(b.id)||a.amount!==b.amount)continue;
+  const balances=known(a.balance)&&known(b.balance),certain=balances&&a.balance===b.balance;
+  if(!certain&&(balances||source(a)===source(b)))continue;
+  used.add(a.id);used.add(b.id);
+  const rank=t=>(t.receipts?.length?4:0)+(t.statementId===statementId?2:0),later=created(source(a))>created(source(b))||created(source(a))===created(source(b))&&order.get(a.id)>order.get(b.id);
+  const extra=rank(a)<rank(b)||rank(a)===rank(b)&&later?a:b;
+  duplicates.push({rows:[a,b],certain,extra:extra.receipts?.length?null:extra.id});
+ }
+ // Cut-off: rows dated here but printed on another statement, and this statement's rows dated outside it. Dating such a
+ // row inside the statement it was printed on moves it to the statement whose balances include it.
+ const clamp=(d,p)=>d<p.from?p.from:d>p.to?p.to:d,cutoff=[];
+ for(const t of state.transactions){if(t.accountId!==s.accountId||!t.statementId)continue;const own=spans.get(t.statementId);
+  if(own&&!inside(t,own)&&(t.statementId===statementId||inside(t,span)))cutoff.push({row:t,statement:{id:own.id,name:own.name,from:own.from,to:own.to},date:clamp(t.date,own)});}
+ // The statement's own rows in file order: where the printed running balance stops following the amounts.
+ let runningBreak=null;const own=state.transactions.filter(t=>t.statementId===statementId),walk=own.length?statementBalances(own):null;
+ if(walk?.mismatches.length){const i=walk.mismatches[0],idx=own.map((t,k)=>known(t.balance)?k:-1).filter(k=>k>=0),p=idx[idx.indexOf(i)-1];
+  let between=0;if(walk.ascending){for(let k=p+1;k<=i;k++)between+=own[k].amount;}else{for(let k=p;k<i;k++)between-=own[k].amount;}
+  const expected=own[p].balance+between;runningBreak={after:own[p],row:own[i],expected,printed:own[i].balance,delta:own[i].balance-expected};}
+ const exact=difference?rows.filter(t=>t.amount===-difference).slice(0,5):[];
+ return {statement:{id:s.id,name:s.name,from:span.from,to:span.to,confirmed:span.confirmed,opening:s.opening,closing:s.closing,fileId:s.fileId},
+  difference,sum,rows,duplicates,cutoff,runningBreak,exact};
+}

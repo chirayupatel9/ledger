@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {parseCSV,guessMapping,mapRows,findPeriod,classify,categories,colors} from '../packages/domain/core.js';
-import {statementBalances,accountBooks,addDays,statementOverlap} from '../packages/domain/books.js';
+import {statementBalances,accountBooks,addDays,statementOverlap,statementDiagnosis} from '../packages/domain/books.js';
 import {taxTagFor,taxSummary,financialYear} from '../packages/domain/tax.js';
 import {validateLedger} from '../apps/api/dist/packages/domain/ledger-validation.js';
 import {readSpreadsheet} from '../apps/web/public/spreadsheet.js';
@@ -111,6 +111,46 @@ test('investment accounts have no opening or closing balance: only coverage is c
  const bank={...mf,id:'b',type:'Savings'};
  b=accountBooks({accounts:[bank],statements:[{id:'s',accountId:'b',from:'2026-04-01',to:'2026-04-30'}],transactions:[]},'b');
  assert.equal(b.investment,false);assert.equal(b.status,'unverified');
+});
+test('find and fix explains why a statement does not reconcile',()=>{
+ const tx=(id,statementId,date,amount,balance,extra={})=>({id,statementId,date,amount,...(balance===undefined?{}:{balance}),description:id,accountId:'a',...extra});
+ // 1. Card cut-off: a purchase on 11 Jun printed on the statement that starts 13 Jun. Each statement is off by the
+ // opposite amount; dating the row inside the statement it was printed on fixes both.
+ const card={accounts:[{id:'a',name:'Card',type:'Credit card'}],statements:[
+  {id:'c1',accountId:'a',name:'(1).pdf',from:'2026-05-13',to:'2026-06-12',opening:0,closing:-60000,created:'2026-06-20T00:00:00Z'},
+  {id:'c2',accountId:'a',name:'(2).pdf',from:'2026-06-13',to:'2026-07-12',opening:-60000,closing:-112400,created:'2026-07-20T00:00:00Z'}],
+  transactions:[tx('p1','c1','2026-05-20',-60000),tx('p2','c2','2026-06-11',-52400)]};
+ assert.deepEqual(accountBooks(card,'a').checks,{c1:52400,c2:-52400});
+ for(const id of ['c1','c2']){const d=statementDiagnosis(card,id);assert.equal(d.cutoff.length,1);assert.equal(d.cutoff[0].row.id,'p2');assert.equal(d.cutoff[0].statement.id,'c2');assert.equal(d.cutoff[0].date,'2026-06-13');}
+ card.transactions[1].date='2026-06-13';assert.deepEqual(accountBooks(card,'a').checks,{c1:0,c2:0});
+ // 2. Counted twice: an overlapping export imported before duplicates were matched across narrations.
+ const bank={accounts:[{id:'a',name:'Bank',type:'Savings'}],statements:[
+  {id:'oct',accountId:'a',name:'oct.pdf',from:'2026-10-01',to:'2026-10-31',opening:100000,closing:50000,created:'2026-11-01T00:00:00Z'},
+  {id:'nov',accountId:'a',name:'nov.xls',from:'2026-10-15',to:'2026-11-15',opening:100000,closing:30000,created:'2026-11-16T00:00:00Z'}],
+  transactions:[tx('r1','oct','2026-10-20',-50000,50000),tx('r2','nov','2026-10-20',-50000,50000),tx('r3','nov','2026-11-03',-20000,30000)]};
+ assert.deepEqual(accountBooks(bank,'a').checks,{oct:50000,nov:50000});
+ let d=statementDiagnosis(bank,'oct');
+ assert.equal(d.difference,50000);assert.equal(d.duplicates.length,1);assert.equal(d.duplicates[0].certain,true);assert.equal(d.duplicates[0].extra,'r2','keep the row from the statement being checked');
+ assert.deepEqual(d.exact.map(t=>t.id),['r1','r2']);assert.equal(d.runningBreak,null);
+ assert.equal(statementDiagnosis(bank,'nov').duplicates[0].extra,'r1');
+ // Same day and amount with different running balances: two real payments, not a duplicate.
+ bank.transactions.push(tx('r4','oct','2026-10-20',-50000,0));assert.equal(statementDiagnosis(bank,'oct').duplicates.length,1);
+ // A row with a receipt is never the one suggested for deletion (its file would go with it).
+ bank.transactions[1].receipts=[{id:'f1',name:'bill.jpg',addedAt:'2026-11-17T00:00:00Z'}];bank.transactions.pop();
+ assert.equal(statementDiagnosis(bank,'oct').duplicates[0].extra,'r1');
+ // 3. A row the parser missed: the running balance pinpoints where.
+ const gap={accounts:[{id:'a',name:'Bank',type:'Savings'}],statements:[{id:'s',accountId:'a',name:'s.pdf',from:'2026-11-01',to:'2026-11-30',opening:100000,closing:70000,created:'2026-12-01T00:00:00Z'}],
+  transactions:[tx('m1','s','2026-11-02',-10000,90000),tx('m2','s','2026-11-10',-10000,70000)]};
+ d=statementDiagnosis(gap,'s');
+ assert.equal(d.difference,-10000);assert.deepEqual({after:d.runningBreak.after.id,row:d.runningBreak.row.id,expected:d.runningBreak.expected,printed:d.runningBreak.printed,delta:d.runningBreak.delta},{after:'m1',row:'m2',expected:80000,printed:70000,delta:-10000});
+ // Newest-first files are walked the other way.
+ gap.transactions.reverse();d=statementDiagnosis(gap,'s');assert.deepEqual([d.runningBreak.after.id,d.runningBreak.row.id,d.runningBreak.delta],['m2','m1',10000]);
+ // A phone entry duplicating a statement row (no balance on the phone side) is likely, and the phone row is the extra.
+ gap.transactions.push({id:'ph',source:'message',date:'2026-11-10',amount:-10000,description:'UPI',accountId:'a'});
+ d=statementDiagnosis(gap,'s');assert.equal(d.duplicates.length,1);assert.equal(d.duplicates[0].certain,false);assert.equal(d.duplicates[0].extra,'ph');
+ // Two identical rows from the same import without balances can be two real payments: not flagged.
+ assert.equal(statementDiagnosis({...gap,transactions:[tx('x1','s','2026-11-05',-500),tx('x2','s','2026-11-05',-500)]},'s').duplicates.length,0);
+ assert.equal(statementDiagnosis(gap,'missing'),null);
 });
 test('Indian narrations map to bookkeeping categories by direction',()=>{
  assert.equal(categories.length,colors.length);

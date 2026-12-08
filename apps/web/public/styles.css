@@ -534,3 +534,22 @@ tr.selected td:first-child{box-shadow:inset 3px 0 0 var(--accent-ink)}
   -webkit-mask-composite:source-in;
   mask-composite:intersect;
 }
+
+/* Find and fix (books check): what looks wrong, each finding with its fix, then every row the statement counts. */
+.fix-link{margin-left:6px;font-size:inherit}
+.fix-heading{font-size:.875rem;margin:20px 0 8px}
+.fix-item{border:1px solid var(--border);border-radius:10px;padding:12px 14px 4px;margin:10px 0;background:var(--surface)}
+.fix-item>p{font-size:.8125rem;line-height:1.5;margin:0 0 4px;color:var(--text-2)}
+.fix-row{flex-wrap:nowrap;padding:10px 8px}
+.fix-row>span:first-child{min-width:0}
+.fix-row small{display:block;margin-top:2px}
+.fix-row.flagged{background:var(--accent-soft);border-radius:8px}
+.fix-item .fix-row:last-child,.fix-list .fix-row:last-child{border-bottom:0}
+.fix-actions{display:flex;align-items:center;gap:10px;flex-shrink:0;font-variant-numeric:tabular-nums}
+.fix-actions .btn{padding:6px 12px;font-size:.75rem}
+.fix-note{font-size:.6875rem;white-space:nowrap}
+.fix-list{max-height:380px;overflow:auto;border:1px solid var(--border);border-radius:10px;padding:0 6px}
+:root[data-theme=dark] :is(.fix-item,.fix-list){border-color:#1f3350}
+:root[data-theme=dark] .fix-item{background:#0b192d}
+:root[data-theme=dark] .fix-row.flagged{background:#163150}
+@media(max-width:580px){.fix-row{flex-wrap:wrap}.fix-actions{width:100%;justify-content:flex-end}}
