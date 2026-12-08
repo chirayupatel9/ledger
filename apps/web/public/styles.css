@@ -598,6 +598,10 @@ tr.selected td:first-child{box-shadow:inset 3px 0 0 var(--accent-ink)}
 /* Tax page, Receipts: invoices a client transfer covers, and the note when FIRC copies can't be stored yet. */
 .tax-remit-invoices{border:1px solid var(--border);border-radius:9px;padding:10px 14px 12px;margin:14px 0;display:flex;flex-wrap:wrap;gap:8px 18px;font-size:0.75rem;color:var(--text-2)}.tax-remit-invoices legend{font-size:0.6875rem;padding:0 6px}.tax-remit-invoices .check{display:flex;align-items:center;gap:6px}.tax-remit-invoices[hidden]{display:none}
 .tax-firc-note{display:flex;align-items:center;gap:6px;margin:6px 0 0}.tax-remits td a{display:inline-flex;align-items:center;gap:4px;color:var(--accent-ink);font-weight:600}.tax-remits .tax-short{display:inline-flex;margin-top:4px;font-size:0.625rem}
+/* Tax page, Expenses: totals by head above the payments, the GST tick, and the search for a payment to add. */
+.tax-exp-heads{border-top:1px solid var(--line)}.tax-exp-heads .report-line{padding:12px 23px}.tax-check{display:flex;align-items:center;gap:8px;min-height:40px;color:var(--text-2)}.tax-exp-search .field{max-width:420px}
+.tax-found-card .table-toolbar{border-bottom:1px solid var(--line)}
+.tax-expenses td .tax-line-actions{flex-wrap:nowrap}
 .files-at-rest{display:flex;align-items:flex-start;gap:6px;margin:18px 0 0}.files-at-rest svg{flex:none;margin-top:3px}.files-at-rest b{color:var(--text)}
 /* Needs review: a row filled in from a matching earlier payee, waiting for you to confirm it. */
 .pill.matched{background:var(--accent-soft);color:var(--accent-ink);box-shadow:inset 0 0 0 1px var(--accent-line)}
