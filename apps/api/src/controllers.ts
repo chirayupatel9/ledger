@@ -6,6 +6,7 @@ import { FileInterceptor } from '@nestjs/platform-express';
 import { memoryStorage } from 'multer';
 import type { Response } from 'express';
 import { SessionGuard, rateLimit, type UserRequest } from './security.js';
+import { sharedFileOwner } from './ca-access.js';
 import { LedgerService } from './ledger.js';
 import { ledgerNavs, findSchemes } from './navs.js';
 import { pool } from './database.js';
@@ -40,8 +41,9 @@ export class LedgerController{
  async upload(@Req() req:UserRequest,@Body('id') id:string,@UploadedFile() file:Express.Multer.File){await rateLimit('upload:'+req.user.id,30,3600);return this.ledger.upload(req.user.id,id,file);}
  // Counts of your stored files and how many are encrypted at rest. Declared before files/:id so it is not taken as an id.
  @Get('files/status') fileStatus(@Req() req:UserRequest){return this.ledger.fileStatus(req.user.id);}
+ // Your own file, or one from a ledger shared with you as its CA (ca-access.ts).
  @Get('files/:id') async download(@Req() req:UserRequest,@Param('id') id:string,@Res() res:Response){
-  const file=await this.ledger.download(req.user.id,id);
+  let file;try{file=await this.ledger.download(req.user.id,id);}catch(e){if(!(e instanceof HttpException)||e.getStatus()!==404)throw e;const owner=await sharedFileOwner(req,id);if(!owner)throw e;file=await this.ledger.download(owner,id);}
   res.setHeader('Content-Type',file.mime);res.setHeader('Content-Disposition',`attachment; filename*=UTF-8''${encodeURIComponent(file.name)}`);res.send(file.data);
  }
 }

@@ -47,6 +47,14 @@ export function resetPasswordEmail({url,email,origin}){
   paragraphs:[['We received a request to reset the password for ',{b:email},'.'],'Choosing a new password signs you out of Ledger on your other devices.'],button:{label:'Choose a new password',url},
   footnote:'This link works for 1 hour. If you didn’t ask to reset your password, ignore this email and your password won’t change.'})};
 }
+// Someone made you their CA: open their ledger from your own login (created with this link when you have none).
+export function caAccessEmail({url,email,owner,until,newAccount=false,origin}){
+ const who=String(owner||'').trim()||'Someone';
+ return {subject:`${who} shared their ledger with you as their CA`.replace(/[\r\n]+/g,' ').slice(0,160),...renderEmail({origin,preheader:`View their transactions, statements and tax until ${until}.`,eyebrow:'CA access',heading:'A ledger shared with you',
+  paragraphs:[[{b:who},' added you as their CA (chartered accountant) in Ledger, until ',{b:until},'. You can view their transactions, statements, reports and tax page, and change tax details: categories, tax tags, business shares and the tax page.'],'Two-step verification must be on for your login before the ledger opens.'],
+  button:{label:newAccount?'Create your login':'Open Ledger',url},notice:newAccount?['Sign up with ',{b:email},'. Your own ledger stays separate; theirs appears under Shared with you.']:['Sign in as ',{b:email},'. Their ledger is under Shared with you.'],
+  footnote:'If you weren’t expecting this, you can ignore this email: nothing is shared until you sign in.'})};
+}
 export function invitationEmail({url,email,inviter,google=false,origin}){
  const who=String(inviter||'').trim()||'Someone';
  return {subject:`${who} invited you to Ledger`.replace(/[\r\n]+/g,' ').slice(0,160),...renderEmail({origin,preheader:'Create your account to bring your bank statements, cards and investments together.',eyebrow:'Invitation',heading:'You’re invited to Ledger',
