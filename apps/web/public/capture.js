@@ -1,7 +1,9 @@
-// Adding to the ledger from a phone: a bank or UPI message (SMS or app notification), or a photo of a bill. Both are
-// read into the same shape and matched to the transaction they describe. When the statement is not imported yet, the
-// payment is added now (source "message" or "receipt") and the statement's own row replaces it on import, keeping the
-// name, note, tax tag and receipts. Nothing here touches the network; bill photos are read on the device.
+// Adding to the ledger from a phone: a bank or UPI message (SMS or app notification), a photo of a bill, or a payment
+// you type in. Messages and bills are read into the same shape and matched to the transaction they describe. When the
+// statement is not imported yet, the payment is added now (source "message", "receipt" or "manual") and the statement's
+// own row replaces it on import, keeping the name, note, category, tax tag, business share, receipts and anything on the
+// tax pages linked to it. A cash payment no statement will ever show stays as you added it. Nothing here touches the
+// network; bill photos are read on the device.
 import {classify} from './core.js';
 import {applyLearned} from './learn.js';
 import {applyTagRules} from './tags.js';
@@ -89,6 +91,24 @@ export function newFromPhone(state,{accountId,amount,date,payee,ref,channel,sour
  // The category you use for this payee; it stays in Needs review until the statement row replaces it.
  const learned={...applyLearned([row],state).rows[0],review:true};applyTagRules([learned],state.tagRules||[],state.titleRules||[]);return learned;
 }
+// The type a category gives a payment: transfers and investments move your own money; money in under a spending
+// category is a refund.
+export function typeFor(category,amount,kind){
+ if(category==='Transfers'||category==='Investments')return 'Transfer';
+ return amount<0?'Expense':kind==='expense'?'Refund':'Income';
+}
+// A payment you type in: what you call it is its title (and its narration, until the statement's row replaces it). The
+// category you choose, else one from your rules and earlier payments, in Needs review until you settle it.
+export function newByHand(state,{accountId,amount,date,payee,category,kind,note}){
+ const a=(state.accounts||[]).find(x=>x.id===accountId);if(!a)throw Error('Choose the account this payment was made from.');
+ if(!Number.isSafeInteger(amount)||!amount)throw Error('Enter the amount.');if(!date||!/^\d{4}-\d{2}-\d{2}$/.test(date))throw Error('Enter the date.');
+ const name=String(payee||'').trim().replace(/\s+/g,' ').slice(0,160);if(!name)throw Error('Enter who you paid, or who paid you.');
+ const row={id:crypto.randomUUID(),accountId,account:a.name,date,description:name,amount,...classify(name,amount,state.rules||[],{card:a.type==='Credit card'}),review:true,source:'manual',displayName:name};
+ const [t]=applyLearned([row],state).rows;
+ if(category&&category!=='Uncategorized')Object.assign(t,{category,type:typeFor(category,amount,kind),review:false});
+ const text=String(note||'').trim().slice(0,4000);if(text)t.note=text;
+ applyTagRules([t],state.tagRules||[],state.titleRules||[]);return t;
+}
 // On a statement import: which incoming rows replace a transaction added from the phone (incoming id → phone id).
 export function phoneReplacements(existing,incoming){
  const phone=existing.filter(t=>t.source),used=new Set(),map=new Map();
@@ -98,5 +118,13 @@ export function phoneReplacements(existing,incoming){
 }
 export function carryOver(phone,row){
  return {...row,...(phone.displayName?{displayName:phone.displayName}:{}),...(phone.note?{note:phone.note}:{}),...(phone.taxTag?{taxTag:phone.taxTag}:{}),...(phone.receipts?.length?{receipts:phone.receipts}:{}),...(phone.tags?.length?{tags:phone.tags}:{}),
+  ...(phone.business&&row.amount<0?{business:phone.business}:{}),
   ...(!phone.review?{category:phone.category,type:phone.type,review:false}:{}),...(phone.transferId?{transferId:phone.transferId,type:'Transfer'}:{})};
+}
+// Records on the tax pages (a transfer from abroad, an asset, a tax payment) linked to a replaced phone entry follow it
+// to the statement's row (pairs: phone id → statement row id).
+export function relinkReplaced(state,pairs){
+ if(!pairs.size)return 0;let n=0;
+ for(const list of [state.remittances,state.assets,state.taxPayments])for(const r of list||[])if(pairs.has(r.transactionId)){r.transactionId=pairs.get(r.transactionId);n++;}
+ return n;
 }

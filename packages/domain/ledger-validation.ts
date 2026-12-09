@@ -16,7 +16,7 @@ const paise=(v:unknown)=>v===undefined||(Number.isSafeInteger(v)&&Math.abs(v as 
 const day=(v:unknown)=>v===undefined||(typeof v==='string'&&parseDate(v)===v);
 // A receipt is a photo stored with POST /api/files; ledger.ts checks the file exists and belongs to this person.
 const receipt=(r:any)=>r&&id(r.id)&&string(r.name,255)&&string(r.addedAt,40)&&Number.isFinite(Date.parse(r.addedAt));
-const sources=['message','receipt'];
+const sources=['message','receipt','manual'];
 const plain=(v:unknown)=>!!v&&typeof v==='object'&&!Array.isArray(v);
 const whole=(v:unknown,max:number)=>Number.isSafeInteger(v)&&(v as number)>=0&&(v as number)<=max;
 function cleanTaxProfile(p:any){
