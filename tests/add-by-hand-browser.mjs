@@ -1,7 +1,9 @@
 // Live checks for transactions typed in by hand: from Transactions (Add transaction) with your category, and from the
 // phone's Add sheet (Type it in) with no category, taking the payee's usual one from earlier payments. Then a
 // statement import replaces the typed-in row with the bank's, keeping your title, category and note, and an asset on the
-// tax pages linked to the typed-in row follows it to the statement row. Synthetic data on a disposable account.
+// tax pages linked to the typed-in row follows it to the statement row. On the tax pages, a transfer from abroad, an
+// asset and an advance-tax payment your statement doesn't show yet each add their payment to Transactions, linked.
+// Synthetic data on a disposable account.
 import assert from 'node:assert/strict';
 import {randomUUID,randomBytes} from 'node:crypto';
 import {spawn} from 'node:child_process';
@@ -63,6 +65,25 @@ try{
  assert.deepEqual([croma.displayName,croma.category,croma.note,croma.review,!!croma.statementId],['Croma laptop','Shopping','Work laptop',false,true]);
  assert.equal(swig.displayName,'Swiggy');
  assert.equal(state.assets[0].transactionId,croma.id,'the asset follows its payment to the statement row');
+ // 5. The tax pages, with nothing in the bank yet: each record adds its payment to Transactions and links to it.
+ await page.goto(base+'/tax');const tax=name=>page.locator(`#tax-form [data-tax="${name}"]`);
+ await tax('scenario.hoursPerMonth').fill('200');await tax('scenario.centsPerHour').fill('45');await tax('scenario.rateE4').fill('95');await tax('scenario.expensesPaise').fill('400000');
+ await page.locator('#tax-results .metric-value').first().waitFor();
+ const pay=page.locator('#tax-pay-form');await pay.locator('[name="paidOn"]').fill(ago(1));await pay.locator('[name="amount"]').fill('150000');await pay.locator('[name="addTo"]').selectOption('new:h');
+ await Promise.all([saved(page),pay.locator('#tax-pay-save').click()]);await toast.getByText(/Recorded ₹1,50,000\.00 paid on .*, and added it to Transactions/).waitFor();
+ await page.locator('#tax-view-receipts').click();await page.locator('#tax-remit-new').click();const remit=page.locator('#tax-remit-form');await remit.waitFor();
+ await remit.locator('[name="creditedOn"]').fill(ago(1));await remit.locator('[name="usd"]').fill('1000');await remit.locator('[name="rate"]').fill('95');await remit.locator('[name="inr"]').fill('95000');
+ assert.equal(await remit.locator('[name="transactionId"] option[value="new:h"]').count(),1);assert.equal(await remit.locator('[name="transactionId"] option[value^="new:"]').count(),2,'savings and cash; a credit never goes on a card');
+ await remit.locator('[name="transactionId"]').selectOption('new:h');
+ await Promise.all([saved(page),remit.locator('#tax-remit-save').click()]);await toast.getByText(/added to Transactions as business income/).waitFor();
+ await page.locator('#tax-view-assets').click();await page.locator('#tax-asset-new').click();const af=page.locator('#tax-asset-form');await af.waitFor();
+ await af.locator('[name="transactionId"]').selectOption('new:h');await af.locator('[name="name"]').fill('Dell monitor');await af.locator('[name="cost"]').fill('30000');await af.locator('[name="putToUseOn"]').fill(ago(1));
+ await Promise.all([saved(page),af.locator('#tax-asset-save').click()]);await toast.getByText(/Dell monitor: .*, and the payment is in Transactions/).waitFor();
+ state=(await get()).state;const byId=id=>state.transactions.find(t=>t.id===id);
+ const taxRow=byId(state.taxPayments[0].transactionId),inRow=byId(state.remittances[0].transactionId),monitor=byId(state.assets.find(a=>a.name==='Dell monitor').transactionId);
+ assert.deepEqual([taxRow.source,taxRow.amount,taxRow.date,taxRow.displayName,taxRow.category,taxRow.review],['manual',-15000000,ago(1),'Advance tax','Taxes',false]);
+ assert.deepEqual([inRow.source,inRow.amount,inRow.date,inRow.type,inRow.category,inRow.taxTag,inRow.review],['manual',9500000,ago(1),'Income','Freelance & business','business',false],'a client payment: business income');
+ assert.deepEqual([monitor.source,monitor.amount,monitor.displayName],['manual',-3000000,'Dell monitor']);
  assert.deepEqual(problems,[]);
- console.log('PASS: Add transaction from Transactions (your category, added by hand) and Type it in on the phone (the payee’s usual category); a statement import replaces both, keeping title, category and note; an asset linked to a typed-in payment follows it; no CSP violations.');
+ console.log('PASS: tax pages add a transfer from abroad, an asset and a tax payment to Transactions, linked; Add transaction from Transactions (your category, added by hand) and Type it in on the phone (the payee’s usual category); a statement import replaces both, keeping title, category and note; an asset linked to a typed-in payment follows it; no CSP violations.');
 }finally{await browser.close();if(created)await remove().catch(()=>{});}
