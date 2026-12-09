@@ -61,7 +61,8 @@ export function thresholds({receiptsYtd,projectedReceipts=receiptsYtd,year=2026}
 
 // Instalments of advance tax for the year: what is due by each date, what was paid by then, any shortfall, and an
 // estimate of deferral interest on instalments already past. tax is the year's estimated tax; tds is tax deducted.
-export function advanceTaxSchedule({tax,tds=0,payments=[],today,year=2026}){
+// payments are advance tax; selfAssessment is self-assessment tax for the year, which only reduces default interest.
+export function advanceTaxSchedule({tax,tds=0,payments=[],selfAssessment=[],today,year=2026}){
  const rules=rulesFor(year),a=rules.advanceTax,net=Math.max(0,tax-tds),required=net>=a.minLiability*P;
  const start=`${year}-04-01`,end=`${year+1}-03-31`,inYear=payments.filter(p=>p.date>=start&&p.date<=end);
  const paidBy=date=>inYear.filter(p=>p.date<=date).reduce((v,p)=>v+p.amount,0);
@@ -72,9 +73,21 @@ export function advanceTaxSchedule({tax,tds=0,payments=[],today,year=2026}){
   return {date,percent,due,paid,shortfall,status:past?(shortfall?'short':'paid'):'upcoming',interest};
  });
  const upcoming=instalments.find(i=>i.date>=today),paidSoFar=paidBy(today);
- return {year,required,tax:net,paid:paidSoFar,instalments,interest:instalments.reduce((v,i)=>v+i.interest,0),
+ return {year,required,tax:net,paid:paidSoFar,instalments,interest:instalments.reduce((v,i)=>v+i.interest,0),defaultInterest:defaultInterest({net,required,advance:paidBy(end),selfAssessment,today,year,rule:a.defaultInterest}),
   next:upcoming&&required?{date:upcoming.date,percent:upcoming.percent,due:upcoming.due,paid:paidSoFar,toPay:Math.max(0,upcoming.due-paidSoFar),daysLeft:days(today,upcoming.date)}:null};
 }
+
+// Default interest: whether it applies (advance tax by 31 March under 90% of the tax), the tax still unpaid, what a
+// month adds now, and the months and amount from April to today. Self-assessment paid in a month counts from the next.
+function defaultInterest({net,required,advance,selfAssessment,today,year,rule}){
+ const applies=required&&advance*100<net*rule.paidUnderPercent,unpaid=Math.max(0,net-advance),round=v=>Math.floor(v/(rule.roundDownTo*P))*rule.roundDownTo*P;
+ const paidBefore=date=>selfAssessment.filter(p=>p.date<date).reduce((v,p)=>v+p.amount,0),month=m=>pct(round(Math.max(0,unpaid-paidBefore(m+'-01'))),rule.percentPerMonth);
+ let months=0,amount=0;
+ if(applies)for(let m=`${year+1}-04`;m<=today.slice(0,7);m=nextMonthOf(m)){const v=month(m);if(!v)break;months++;amount+=v;}
+ const now=applies?month(today.slice(0,7)>`${year+1}-03`?nextMonthOf(today.slice(0,7)):`${year+1}-04`):0;
+ return {applies,unpaid:applies?Math.max(0,unpaid-paidBefore('9999-12-31')):0,perMonth:now,months,amount};
+}
+const nextMonthOf=m=>{const y=+m.slice(0,4),n=+m.slice(5,7);return n===12?`${y+1}-01`:`${y}-${String(n+1).padStart(2,'0')}`;};
 
 // The hourly rate in force on a date: the latest rate whose effective date is on or before it. A raise never reaches back.
 export function rateOn(rates,date){return [...(rates||[])].filter(r=>r.effectiveFrom<=date).sort((a,b)=>a.effectiveFrom<b.effectiveFrom?-1:1).at(-1)?.centsPerHour??null;}

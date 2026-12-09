@@ -276,6 +276,30 @@ try{
  assert.equal(await page.locator('#tax-tab-old').getAttribute('aria-selected'),'true');assert.equal(await page.locator('[data-tax="oldRegime.c80"]').inputValue(),'18000');
  assert.equal(await page.locator('#tax-save').isEnabled(),true,'unsaved until Save');await page.locator('#tax-discard').click();
 
+ // 18. After the year: self-assessment tax paid in July 2027 is recorded for 2026-27 and named as paid after the year;
+ // before April the page says what default interest would add each month; a camera bought and sold inside the year
+ // empties its block, which ceases with a short-term loss instead of depreciation. With the clock at 25 July 2027, the
+ // page says the year has ended (no rules for 2027-28 yet, so it stays) and shows default interest for April to July.
+ await page.locator('#tax-view-estimate').click();const sa=page.locator('#tax-pay-form');
+ assert.match(await page.locator('#tax-default-interest').innerText(),/If advance tax by 31 March stays under 90% of the tax, default interest of about ₹[\d,]+ a month runs from April/);
+ await sa.locator('[name="kind"]').selectOption('self-assessment');await sa.locator('[name="paidOn"]').fill('2028-04-01');await sa.locator('[name="amount"]').fill('200000');
+ await sa.locator('#tax-pay-save').click();await toast.getByText('Enter a date between 1 April 2026 and 31 March 2028.').waitFor();
+ await sa.locator('[name="paidOn"]').fill('2027-07-20');await sa.locator('#tax-pay-save').click();await toast.getByText(/Recorded ₹2,00,000\.00 paid on/).waitFor();
+ await payments.locator('.report-line',{hasText:'20 Jul 2027'}).getByText('after the year ended').waitFor();
+ assert.match(await payments.locator('.report-line.total').innerText(),/Paid for this year[\s\S]*₹3,30,000\.00 advance · ₹2,00,000\.00 self-assessment[\s\S]*₹5,30,000\.00/);
+ assert.deepEqual((await get()).state.taxPayments.filter(x=>x.kind==='self-assessment').map(x=>[x.paidOn,x.forYear]),[['2027-07-20',2026]]);
+ await page.locator('#tax-view-assets').click();await page.locator('#tax-asset-new').click();
+ await af.locator('[name="name"]').fill('Camera');await af.locator('[name="block"]').selectOption('plant');await af.locator('[name="cost"]').fill('40000');await af.locator('[name="putToUseOn"]').fill('2026-06-01');
+ await af.locator('[name="disposedOn"]').fill('2027-01-10');await af.locator('[name="sale"]').fill('30000');await af.locator('#tax-asset-save').click();await toast.getByText(/Camera: ₹40,000\.00/).waitFor();
+ assert.match(await page.locator('[data-block-ceased="plant"]').innerText(),/block ceases: no depreciation, and the ₹10,000\.00 left is a short-term capital loss/);
+ assert.equal(await page.locator('[data-block-ceased="computers"]').count(),0,'the laptop is still in use');
+ const july=await browser.newContext({viewport:{width:1400,height:1000},storageState:await context.storageState()});await july.clock.install({time:new Date('2027-07-25T10:00:00+05:30')});
+ const jp=await july.newPage();jp.on('pageerror',e=>problems.push('july pageerror: '+e.message));await jp.goto(base+'/tax');
+ assert.match(await jp.locator('#tax-turn').innerText(),/Tax year 2026-27 ended on 31 March 2027\.[\s\S]*does not have the rules for 2027-28 yet, so this page stays on 2026-27/);
+ assert.equal(await jp.locator('#tax-start-year').count(),0,'nothing to start without the rules');
+ assert.match(await jp.locator('#tax-default-interest').innerText(),/Default interest so far: ₹[\d,]+ for 4 months\. It adds about ₹[\d,]+ a month until the ₹[\d,]+ still unpaid is paid as self-assessment tax/);
+ await july.close();
+
  // 17. Phone: the page fits, the tabs work by touch, and the payments card and Income tab fit.
  const phone=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true,storageState:await context.storageState()}),p=await phone.newPage();
  p.on('pageerror',e=>problems.push('phone pageerror: '+e.message));
@@ -289,5 +313,5 @@ try{
  await p.locator('#tax-view-assets').tap();await p.locator('#tax-assets .tax-inv-item').first().waitFor();assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'Assets fits a phone');
  await p.goto(base+'/');await p.locator('.tax-overview').waitFor();assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'the Overview card fits a phone');
  assert.deepEqual(problems,[]);
- console.log('PASS: tax page (nav, empty prompt, handoff case ₹26,10,040, warnings, focus kept, $55 raise from January only, bad number refused, old-regime tab with capped 80C, keyboard tabs, save and reload, tax payments recorded from the bank, dismissed, added with a PAN refused, edited and removed, shortfalls and interest, rate history (assumptions’ rate brought over, same-date rate refused, a later rate changes only its months, removed), invoices (pre-filled rate and due date, used number refused, sent, paid after fees, edited, removed), transfers from abroad (a client payment with its FIRC copy, a PAN refused, own money as a transfer, the rate check, held abroad), business expenses (suggested from tags, changed, accepted, found by search, cash over ₹10,000 flagged, transfer fees, removed), assets (opening WDV, a bank purchase at half rate, a chair, never also an expense, kept by the assumptions and older tabs, removed), recorded figures in the estimate and the Overview card, a CSV for your CA, an invoice PDF with a kept copy and the GSTIN never saved, old versus new with deductions from tagged payments, older-tab save keeps all tax data), phone layout, no CSP violations.');
+ console.log('PASS: tax page (nav, empty prompt, handoff case ₹26,10,040, warnings, focus kept, $55 raise from January only, bad number refused, old-regime tab with capped 80C, keyboard tabs, save and reload, tax payments recorded from the bank, dismissed, added with a PAN refused, edited and removed, shortfalls and interest, rate history (assumptions’ rate brought over, same-date rate refused, a later rate changes only its months, removed), invoices (pre-filled rate and due date, used number refused, sent, paid after fees, edited, removed), transfers from abroad (a client payment with its FIRC copy, a PAN refused, own money as a transfer, the rate check, held abroad), business expenses (suggested from tags, changed, accepted, found by search, cash over ₹10,000 flagged, transfer fees, removed), assets (opening WDV, a bank purchase at half rate, a chair, never also an expense, kept by the assumptions and older tabs, removed), recorded figures in the estimate and the Overview card, a CSV for your CA, an invoice PDF with a kept copy and the GSTIN never saved, old versus new with deductions from tagged payments, older-tab save keeps all tax data, self-assessment after the year, default interest, an emptied block, the year-ended notice), phone layout, no CSP violations.');
 }finally{await browser.close();if(created)await remove().catch(()=>{});}

@@ -39,7 +39,8 @@ test('expenses: each payment’s share, the cash flagged at nil, transfer fees, 
 
 test('depreciation: the block schedule and the asset register',()=>{
  const text=csvText(depreciationRows(state,{year:2026}));
- assert.match(text,/"Computers and software","40",50000\.00,0\.00,180000\.00,20000\.00,48000\.00,162000\.00,0\.00/,'40% of ₹30,000 + 20% of ₹1,80,000');
+ assert.match(text,/"Computers and software","40",50000\.00,0\.00,180000\.00,20000\.00,48000\.00,162000\.00,0\.00,0\.00/,'40% of ₹30,000 + 20% of ₹1,80,000');
+ assert.match(csvText(depreciationRows({...state,assets:state.assets.filter(a=>a.disposedOn)},{year:2026})),/"Computers and software","40",50000\.00,0\.00,0\.00,20000\.00,0\.00,0\.00,0\.00,30000\.00/,'the old laptop sold and nothing else: the block ceases with a ₹30,000 loss');
  assert.match(text,/"MacBook Pro","Computers and software","2026-10-15","168",180000\.00,"100",180000\.00,"Yes","",""/);
  assert.match(text,/"Next monitor","Computers and software","2027-04-02","",30000\.00,"100",30000\.00,"Next year"/);
  assert.match(text,/"Old ThinkPad","Computers and software","2023-06-01","",90000\.00,"100",90000\.00,"In opening WDV","2026-12-01",20000\.00/);
@@ -49,6 +50,9 @@ test('advance tax, the estimate and the month-by-month summary',()=>{
  const adv=advanceTaxRows(state,{year:2026,today:'2026-12-08'});
  assert.deepEqual(adv[1].slice(0,2),['2026-06-15',15]);assert.equal(adv[1][3].minor,r(330000));
  assert.deepEqual(adv.at(-1),['2026-06-10','Advance tax',amount(r(330000)),'0510308-1']);
+ const late=advanceTaxRows(state,{year:2026,today:'2027-06-10'}),at=late.findIndex(x=>x[0]==='Default interest (234B) estimate'),row=late[at+1];
+ assert.equal(row[1],3,'April, May and June');assert.equal(row[2].minor,row[4].minor*3,'the same unpaid tax each month');
+ assert.equal(advanceTaxRows(state,{year:2026,today:'2026-12-08'}).some(x=>x[0]==='Default interest (234B) estimate'),true,'shown before April too, as what a month would add');
  const est=estimateRows(state,{year:2026,today:'2026-12-08'});
  assert.deepEqual(est[1],['Receipts so far',amount(85611060),'Recorded in Ledger']);
  assert.equal(est.find(x=>x[0]==='Depreciation')[1].minor,r(48000));

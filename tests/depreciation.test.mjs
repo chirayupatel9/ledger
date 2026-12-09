@@ -35,6 +35,26 @@ test('sales come off the block; a sale above it is a gain, not depreciation',()=
  assert.deepEqual(depreciationSchedule({assets:[asset('n','Next year','computers',1000,'2027-04-02')]},{year:2026}).blocks,[],'next year’s purchase is not in this year');
 });
 
+test('a block whose every asset is sold ceases: no depreciation, the rest is a short-term loss',()=>{
+ // ₹50,000 of computers carried in (one old laptop), sold in December for ₹20,000, nothing bought.
+ const old=asset('o','Old laptop','computers',90000,'2023-06-01',{disposedOn:'2026-12-01',salePaise:r(20000)}),st={assets:[old,chair],taxProfile:{openingWdv:{computers:r(50000)}}};
+ const d=depreciationSchedule(st,{year:2026}),c=d.blocks.find(b=>b.id==='computers');
+ assert.deepEqual([c.ceased,c.depreciation,c.closing,c.loss,c.gain],[true,0,0,r(30000),0],'₹50,000 less ₹20,000 sold: a ₹30,000 loss, not ₹12,000 of depreciation');
+ assert.deepEqual([d.total,d.loss],[r(2400),r(30000)],'the furniture block still depreciates');
+ // Sold for more than the block: a gain, and nothing left to lose.
+ const up=depreciationSchedule({...st,assets:[{...old,salePaise:r(60000)}]},{year:2026}).blocks[0];
+ assert.deepEqual([up.ceased,up.gain,up.loss,up.depreciation],[true,r(10000),0,0]);
+ // A laptop bought this year and sold before March empties the block too.
+ const flip=depreciationSchedule({assets:[{...laptop,disposedOn:'2027-02-01',salePaise:r(150000)}]},{year:2026}).blocks[0];
+ assert.deepEqual([flip.ceased,flip.loss,flip.depreciation],[true,r(30000),0]);
+ // Something still in use keeps the block going; a sale after 31 March is next year's.
+ assert.equal(depreciationSchedule({...st,assets:[old,laptop]},{year:2026}).blocks[0].ceased,false);
+ const later=depreciationSchedule({...st,assets:[{...old,disposedOn:'2027-04-10'}]},{year:2026}).blocks[0];
+ assert.deepEqual([later.ceased,later.depreciation,later.sales],[false,r(20000),0]);
+ // Opening WDV with no assets listed is not treated as an emptied block.
+ assert.equal(depreciationSchedule({taxProfile:{openingWdv:{computers:r(50000)}}},{year:2026}).blocks[0].ceased,false);
+});
+
 test('a purchase linked to an asset is depreciated, never also an expense',()=>{
  const pay={id:'t1',date:'2026-10-15',description:'APPLE INDIA',amount:-r(180000),account:'A',accountId:'a',category:'Shopping',type:'Expense',taxTag:'business-expense',business:{head:'other',pct:100}};
  const st={transactions:[pay,{...pay,id:'t2',business:undefined}],assets:[{...laptop,transactionId:'t1'},{...chair,transactionId:'t2'}]};

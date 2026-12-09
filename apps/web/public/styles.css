@@ -619,3 +619,4 @@ tr.selected td:first-child{box-shadow:inset 3px 0 0 var(--accent-ink)}
 /* Needs review: a row filled in from a matching earlier payee, waiting for you to confirm it. */
 .pill.matched{background:var(--accent-soft);color:var(--accent-ink);box-shadow:inset 0 0 0 1px var(--accent-line)}
 :root[data-theme=dark] .pill.matched{background:#12304f;color:#9cd8f5;box-shadow:inset 0 0 0 1px #1c4063}
+.tax-schedule .insight+.insight{padding-top:0}
