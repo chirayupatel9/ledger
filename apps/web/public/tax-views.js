@@ -155,7 +155,7 @@ export function createTaxViews({getState,money,esc,icon,save=null,render=()=>{},
     +`<div class="report-line total"><span>Paid for this year${self?` <small class="sub">${money(advance)} advance · ${money(self)} self-assessment</small>`:''}</span><span>${money(advance+self)}</span></div>`
     :'<p class="insight">No payments recorded yet for this year.</p>'}
    <form class="settings-body tax-pay-form" id="tax-pay-form" novalidate><h3>${e?'Edit payment':'Add a payment'}</h3><div class="form-grid">
-    ${field('Paid on',input({type:'date',name:'paidOn',required:true,value:e?.paidOn||'',min:`${year}-04-01`,max:`${year+2}-03-31`}))}${field('Amount (₹)',input({type:'text',name:'amount',inputmode:'decimal',autocomplete:'off',required:true,value:e?show(e.amountPaise,100):''}))}
+    ${field('Paid on',input({type:'date',name:'paidOn',required:true,value:e?.paidOn||'',min:`${Math.min(year,...taxYears)}-04-01`,max:`${year+2}-03-31`}))}${field('Amount (₹)',input({type:'text',name:'amount',inputmode:'decimal',autocomplete:'off',required:true,value:e?show(e.amountPaise,100):''}))}
     ${field('Kind',select({name:'kind'},options([{value:'advance',label:'Advance tax'},{value:'self-assessment',label:'Self-assessment tax'}],e?.kind||'advance')))}${taxYears.filter(y=>y<=year).length>1?field('<span>For <small class="sub">self-assessment tax</small></span>',select({name:'forYear'},options(taxYears.filter(y=>y<=year).map(y=>({value:String(y),label:rulesFor(y).yearLabel})),String(e?.forYear??year)))):''}${field('<span>Challan reference <small class="sub">optional, never your PAN</small></span>',input({type:'text',name:'challanRef',autocomplete:'off',maxlength:40,value:e?.challanRef||''}))}</div>
     <div class="tax-actions">${btn(e?'Save payment':'Add payment',{variant:'primary',type:'submit',id:'tax-pay-save'})}${e?btn('Cancel',{id:'tax-pay-cancel',type:'button'}):''}</div></form></div>`;
  }
@@ -623,7 +623,8 @@ export function createTaxViews({getState,money,esc,icon,save=null,render=()=>{},
  }
  function bindTurn(){
   const b=$('#tax-start-year');if(!b)return;
-  b.onclick=()=>{const st=getState(),from=profileYear(profile(),today()),to=Number(b.dataset.year),closing=Object.fromEntries(depreciationSchedule(st,{year:from}).blocks.map(x=>[x.id,x.closing]));
+  b.onclick=()=>{if(dirty()&&!confirm('Discard the unsaved changes to your assumptions and start the new year?'))return;
+   const st=getState(),from=profileYear(saved(),today()),to=Number(b.dataset.year),closing=Object.fromEntries(depreciationSchedule(st,{year:from}).blocks.map(x=>[x.id,x.closing]));
    const label=`${to}-${String(to+1).slice(2)}`;
    store(s=>{s.taxProfile=nextYearProfile(s.taxProfile,{year:to,closing});},`Started tax year ${label}`,`Now showing ${label}. The files for your CA can still be made for earlier years.`,()=>{draft=null;view='estimate';exportYear=null;});};
  }
