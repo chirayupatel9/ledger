@@ -43,6 +43,10 @@ export const taxRules=deepFreeze({
    // Deferral interest (1961 Act 234C): 1% a month, 3 months per instalment and 1 for the last, on the shortfall rounded
    // down to ₹100. No interest on the first two when at least 12% and 36% were paid. An estimate only.
    interest:{percentPerMonth:1,months:[3,3,3,1],safeHarbourPercent:[12,36,null,null],roundDownTo:100},
+   // Default interest (1961 Act 234B): when advance tax paid by 31 March is under 90% of the tax, 1% a month (a part
+   // month counts as a month) from 1 April on the tax still unpaid, rounded down to ₹100. Self-assessment tax reduces
+   // it from the month after it is paid. An estimate only.
+   defaultInterest:{percentPerMonth:1,paidUnderPercent:90,roundDownTo:100},
   },
   depreciation:{computers:40,furniture:10,plant:15,halfRateUnderDays:180},
   cashLimitPerPayeePerDay:10000,

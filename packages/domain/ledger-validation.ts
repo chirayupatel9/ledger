@@ -156,10 +156,13 @@ export function validateLedger(input:any):LedgerState{
   if(!p||!id(p.id)||paymentIds.has(p.id)||!string(p.paidOn,10)||!p.paidOn||!day(p.paidOn)||!Number.isSafeInteger(p.amountPaise)||p.amountPaise<=0||p.amountPaise>1e14||!['advance','self-assessment'].includes(p.kind))fail('Invalid tax payment. Enter the date, an amount above zero and whether it was advance or self-assessment tax.');
   if(p.challanRef!==undefined&&(typeof p.challanRef!=='string'||!/^[A-Za-z0-9-]{1,40}$/.test(p.challanRef)||/[A-Z]{5}[0-9]{4}[A-Z]/i.test(p.challanRef)))fail('Invalid challan reference. Use up to 40 letters, digits or dashes, and never a PAN.');
   if(p.transactionId!==undefined&&!id(p.transactionId))fail('Invalid tax payment link.');
+  // Self-assessment tax names the tax year it is for: the year it was paid in, or the one before.
+  const paidYear=Number(p.paidOn.slice(0,4))-(p.paidOn.slice(5,7)<'04'?1:0);
+  if(p.forYear!==undefined&&(p.kind!=='self-assessment'||!Number.isSafeInteger(p.forYear)||(paidYear!==p.forYear&&paidYear!==p.forYear+1)))fail('Invalid tax payment year. Self-assessment tax is for the tax year it was paid in or the one before.');
   // Like transfer links: a link to a deleted or incoming transaction, or a second link to the same debit, is dropped.
   const link=p.transactionId&&txnById.get(p.transactionId)?.amount<0&&!linked.has(p.transactionId)?p.transactionId:undefined;
   paymentIds.add(p.id);if(link)linked.add(link);
-  return {id:p.id,paidOn:p.paidOn,amountPaise:p.amountPaise,kind:p.kind,...(p.challanRef?{challanRef:p.challanRef}:{}),...(link?{transactionId:link}:{})};
+  return {id:p.id,paidOn:p.paidOn,amountPaise:p.amountPaise,kind:p.kind,...(p.forYear!==undefined?{forYear:p.forYear}:{}),...(p.challanRef?{challanRef:p.challanRef}:{}),...(link?{transactionId:link}:{})};
  });
  // Your hourly rate over time (USD cents an hour), one per effective date, and the invoices you send. An invoice's
  // amount is always hours × rate, worked out here so it cannot drift from what the browser showed. Free text never

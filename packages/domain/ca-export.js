@@ -30,9 +30,9 @@ export function expenseRows(state,{year,fees=0}){
 }
 export function depreciationRows(state,{year}){
  const d=depreciationSchedule(state,{year}),r=rulesFor(year).depreciation;
- return [['Block','Rate %','Opening WDV','Added at full rate','Added at half rate','Sale proceeds','Depreciation','Closing WDV','Short-term gain'],
-  ...d.blocks.map(b=>[b.label,b.rate,amount(b.opening),amount(b.additions-b.halfAdditions),amount(b.halfAdditions),amount(b.sales),amount(b.depreciation),amount(b.closing),amount(b.gain)]),
-  ['Total','','','','','',amount(d.total),amount(d.closing),amount(d.gain)],[],
+ return [['Block','Rate %','Opening WDV','Added at full rate','Added at half rate','Sale proceeds','Depreciation','Closing WDV','Short-term gain','Short-term loss (block ceased)'],
+  ...d.blocks.map(b=>[b.label,b.rate,amount(b.opening),amount(b.additions-b.halfAdditions),amount(b.halfAdditions),amount(b.sales),amount(b.depreciation),amount(b.closing),amount(b.gain),amount(b.loss)]),
+  ['Total','','','','','',amount(d.total),amount(d.closing),amount(d.gain),amount(d.loss)],[],
   ['Asset','Block','Put to use on','Days in use this year','Cost INR','Business %','Business cost INR','Half rate','Sold on','Sale price INR'],
   ...[...(state.assets||[])].sort((a,b)=>a.putToUseOn<b.putToUseOn?-1:1).map(a=>{const now=inYear(a.putToUseOn,year);return [a.name,blockName[a.block],a.putToUseOn,now?daysInUse(a.putToUseOn,year):'',amount(a.costPaise),a.businessPct,amount(businessCost(a)),now?yes(daysInUse(a.putToUseOn,year)<r.halfRateUnderDays):a.putToUseOn<`${year}-04-01`?'In opening WDV':'Next year',a.disposedOn||'',a.salePaise!==undefined?amount(a.salePaise):''];})];
 }
@@ -40,7 +40,8 @@ const estimateOf=(state,{year,today})=>taxEstimate({...(state.taxProfile||{}),ye
 export function advanceTaxRows(state,{year,today}){
  const e=estimateOf(state,{year,today});if(!e.ready)return [['The estimate needs your hours, rate and exchange rate first.']];
  return [['Pay by','Share %','Due by then INR','Paid by then INR','Shortfall INR','Status','Interest estimate INR'],
-  ...e.schedule.instalments.map(i=>[i.date,i.percent,amount(i.due),amount(i.paid),amount(i.shortfall),i.status,amount(i.interest)]),[],
+  ...e.schedule.instalments.map(i=>[i.date,i.percent,amount(i.due),amount(i.paid),amount(i.shortfall),i.status,amount(i.interest)]),
+  ...(e.schedule.defaultInterest?.applies?[[],['Default interest (234B) estimate','Months so far','Interest so far INR','Unpaid tax INR','Per further month INR'],['From 1 April after the year',e.schedule.defaultInterest.months,amount(e.schedule.defaultInterest.amount),amount(e.schedule.defaultInterest.unpaid),amount(e.schedule.defaultInterest.perMonth)]]:[]),[],
   ['Paid on','Kind','Amount INR','Challan reference'],...yearPayments(state.taxPayments,year).map(p=>[p.paidOn,p.kind==='advance'?'Advance tax':'Self-assessment tax',amount(p.amountPaise),p.challanRef||''])];
 }
 export function estimateRows(state,{year,today}){
