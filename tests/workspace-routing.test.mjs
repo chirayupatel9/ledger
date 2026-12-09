@@ -18,3 +18,10 @@ test('the Tax page has its own address and is a safe login destination',()=>{
  assert.deepEqual(readWorkspaceLocation('/tax',''),{page:'tax',account:'all',period:'all'});
  assert.equal(safeReturnTo('/tax'),'/tax');assert.equal(safeReturnTo('/taxes'),'/');
 });
+test('a ledger shared with you as a CA keeps its owner in the address, and through sign-in',()=>{
+ const url=workspaceURL('tax','all','fy-2026','owner-1');
+ assert.equal(url,'/tax?ledger=owner-1&period=fy-2026');
+ assert.deepEqual(readWorkspaceLocation('/tax','?ledger=owner-1&period=fy-2026'),{page:'tax',account:'all',period:'fy-2026',ledger:'owner-1'});
+ assert.equal(safeReturnTo(url),url);
+ assert.equal(safeReturnTo('/tax?ledger=../x'),'/tax','an unsafe owner is dropped');
+});

@@ -4,10 +4,11 @@ import { validateLedger } from '../../../packages/domain/ledger-validation.js';
 import type { PoolClient } from 'pg';
 import { config } from './config.js';
 import { encryptFile, decryptFile } from './file-crypto.js';
+import { caChangeProblem } from '../../../packages/domain/ca-access.js';
 const shape=(row:any)=>({state:row.state,revision:row.revision,updatedAt:row.updated_at.toISOString()});
 // Files are statement originals, receipt photos (on transactions, or waiting in the receipts inbox), FIRC copies and
 // the invoice PDFs you sent.
-const fileIds=(s:any):string[]=>[...(s?.statements||[]).map((x:any)=>x.fileId),...(s?.transactions||[]).flatMap((t:any)=>(t.receipts||[]).map((r:any)=>r.id)),...(s?.receipts||[]).map((r:any)=>r.fileId),...(s?.remittances||[]).map((r:any)=>r.fircFileId),...(s?.invoices||[]).map((v:any)=>v.pdfFileId)].filter(Boolean);
+export const fileIds=(s:any):string[]=>[...(s?.statements||[]).map((x:any)=>x.fileId),...(s?.transactions||[]).flatMap((t:any)=>(t.receipts||[]).map((r:any)=>r.id)),...(s?.receipts||[]).map((r:any)=>r.fileId),...(s?.remittances||[]).map((r:any)=>r.fircFileId),...(s?.invoices||[]).map((v:any)=>v.pdfFileId)].filter(Boolean);
 // How many earlier versions of a ledger are kept for undo. Files you remove are still deleted straight away.
 export const keptVersions=30;
 async function lock(client:PoolClient,owner:string){
@@ -29,6 +30,19 @@ export class LedgerService{
    // Older open tabs and older exports must not silently erase newer account preferences/rules.
    const keep=(key:string)=>input.state?.[key]===undefined?before.state[key]:input.state[key];
    return this.commit(client,owner,before,{...input.state,preferences:keep('preferences'),titleRules:keep('titleRules'),customCategories:keep('customCategories'),categoryOverrides:keep('categoryOverrides'),fundMatches:keep('fundMatches'),receipts:keep('receipts'),recurringDismissed:keep('recurringDismissed'),tagRules:keep('tagRules'),budgets:keep('budgets'),taxProfile:keep('taxProfile'),taxPayments:keep('taxPayments'),rates:keep('rates'),invoices:keep('invoices'),remittances:keep('remittances'),assets:keep('assets')},typeof input.action==='string'?input.action.slice(0,100):'Ledger updated');
+  });
+ }
+ // A save by the owner's CA: refused unless it only changes tax details (ca-access.js). It is recorded in the owner's
+ // Change history under the CA's name, so the owner can see and undo it.
+ async saveAsCa(owner:string,input:any,ca:{name:string;email:string}){
+  if(!input||!Number.isSafeInteger(input.revision)||input.revision<0)throw new HttpException('Missing ledger revision. Refresh and retry.',400);
+  return transaction(async client=>{
+   const before=await lock(client,owner);
+   if(before.revision!==input.revision)return {conflict:true,...shape(before)};
+   const after=validateLedger(structuredClone(input.state));let current;try{current=validateLedger(structuredClone(before.state));}catch{current=before.state;}
+   const problem=caChangeProblem(current,after);if(problem)throw new HttpException(problem,403);
+   const who=String(ca.name||ca.email).replace(/[\r\n]+/g,' ').trim().slice(0,40);
+   return this.commit(client,owner,before,input.state,`${who} (CA): ${typeof input.action==='string'?input.action:'Tax details updated'}`.slice(0,100));
   });
  }
  // Undo: put back the ledger as it was before a change (the latest, or an earlier one together with everything after

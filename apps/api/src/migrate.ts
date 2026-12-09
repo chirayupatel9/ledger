@@ -77,6 +77,15 @@ try {
  ALTER TABLE files ADD COLUMN key_id text;
  INSERT INTO ledger_migrations(version) VALUES(9);
  `);}
+ // CA access: someone you let open your ledger from their own login (by their verified email), until a day you choose
+ // (inclusive, India time), unless you revoke it first. Last viewed is shown to you.
+ const caAccessMigration=await client.query('SELECT version FROM ledger_migrations WHERE version=10');
+ if(!caAccessMigration.rowCount){await client.query(`
+ CREATE TABLE ledger_access(id text PRIMARY KEY,owner text NOT NULL REFERENCES "user"(id) ON DELETE CASCADE,email text NOT NULL CHECK(email=lower(email)),name text,expires_on date NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),revoked_at timestamptz,last_viewed_at timestamptz,UNIQUE(owner,email));
+ CREATE INDEX ledger_access_email ON ledger_access(email);
+ INSERT INTO ledger_migrations(version) VALUES(10);
+ `);}
  // Optionally run apps/api as a non-superuser role (it connects as LEDGER_APP_USER; see compose.yaml). The superuser
  // the migrations run as creates it and grants DML on the schema, every time and idempotently so later tables are
  // covered. Default privileges cover tables future migrations add (they are created by this same superuser).

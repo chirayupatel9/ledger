@@ -9,10 +9,11 @@ import { config } from './config.js';
 import { LedgerService } from './ledger.js';
 import { SessionGuard, Errors } from './security.js';
 import { LedgerController, PublicController, InvitesController, ImportFailuresController } from './controllers.js';
+import { AccessController, SharedController } from './ca-access.js';
 import { pool } from './database.js';
 import { startMailer } from './mail.js';
 import { startNavUpdates } from './navs.js';
-@Module({controllers:[PublicController,LedgerController,InvitesController,ImportFailuresController],providers:[LedgerService,SessionGuard]})
+@Module({controllers:[PublicController,LedgerController,InvitesController,ImportFailuresController,AccessController,SharedController],providers:[LedgerService,SessionGuard]})
 class AppModule{}
 const app=await NestFactory.create(AppModule,{bodyParser:false,logger:['error','warn','log']});
 app.use(helmet({contentSecurityPolicy:false,strictTransportSecurity:config.local?false:undefined}));
