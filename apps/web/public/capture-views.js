@@ -1,10 +1,12 @@
-import {parseBankMessage,parseReceiptText,findMatches,accountsFor,enrichFromMessage,newFromPhone} from './capture.js';
+import {parseBankMessage,parseReceiptText,findMatches,accountsFor,enrichFromMessage,newFromPhone,newByHand} from './capture.js';
+import {categoryOptions,categoryLookup} from './categories.js';
 import {parseMoney} from './core.js';
 import {transactionLabel} from './transaction-labels.js';
 import {fmtDate,istDate} from './format.js';
 import {btn,field,input,select,pill} from './ui.js';
 // "Add" on the phone bar: a UPI or bank message, or a photo of a bill, matched to its transaction or added as a new one
-// (see capture.js). Bills can also wait in an inbox until the statement with their payment is imported.
+// (see capture.js), or a payment you type in. Bills can also wait in an inbox until the statement with their payment is
+// imported.
 export function createCaptureViews({getState,save,render,toast,modal,bindModal,esc,icon,money,api,upload}){
  let draft=null;
  const $=s=>document.querySelector(s),state=()=>getState();
@@ -16,11 +18,40 @@ export function createCaptureViews({getState,save,render,toast,modal,bindModal,e
   modal('Add to your ledger',`<div class="capture-choices">
    <button class="capture-choice" data-capture="message">${icon('message',22)}<span><b>UPI or bank message</b><small>Paste an SMS or app notification. Ledger finds the payment, or adds it until your statement arrives.</small></span></button>
    <button class="capture-choice" data-capture="photo">${icon('camera',22)}<span><b>Bill or invoice</b><small>Take a photo of a bill, or choose a photo or PDF invoice. It is read on this device and attached to its payment.</small></span></button>
+   <button class="capture-choice" data-capture="hand">${icon('wallet',22)}<span><b>Type it in</b><small>A cash payment, or one your statement doesn’t show yet. When the statement arrives, its row replaces this one and keeps your details.</small></span></button>
    <button class="capture-choice" data-capture="statement">${icon('upload',22)}<span><b>Bank statement</b><small>Import a PDF, Excel or CSV statement.</small></span></button></div>
    ${waiting.length?`<h3 class="capture-heading">Bills waiting for their payment</h3><div class="capture-inbox">${waiting.map(r=>`<div class="report-line"><span>${esc(r.merchant||r.name)}<small class="sub"> · ${r.date?fmtDate(r.date):'no date'}</small></span><span>${r.total?money(r.total):''} ${btn(`Find payment`,{data:{'inbox':r.id}})}</span></div>`).join('')}</div>`:''}`);
   bindModal();
-  document.querySelectorAll('[data-capture]').forEach(el=>el.onclick=()=>el.dataset.capture==='message'?messageStep():el.dataset.capture==='photo'?photoStep():($('#modal').close(),upload()));
+  document.querySelectorAll('[data-capture]').forEach(el=>el.onclick=()=>el.dataset.capture==='message'?messageStep():el.dataset.capture==='photo'?photoStep():el.dataset.capture==='hand'?handStep():($('#modal').close(),upload()));
   document.querySelectorAll('[data-inbox]').forEach(el=>el.onclick=()=>fromInbox(el.dataset.inbox));
+ }
+ // A payment typed in by hand. With one account it is chosen for you; the category is optional (your rules and earlier
+ // payments suggest one, and it waits in Needs review).
+ function handStep(values={},back=true){
+  const s=state(),open=(s.accounts||[]).filter(a=>!a.archived),v={direction:'debit',date:istDate(),accountId:open.length===1?open[0].id:'',amount:'',payee:'',category:'',note:'',...values};
+  modal('Type it in',`<form id="capture-hand" class="capture-form"><div class="form-grid capture-fields">
+    ${field('Money',select({name:'direction'},`<option value="debit" ${v.direction==='debit'?'selected':''}>Paid</option><option value="credit" ${v.direction==='credit'?'selected':''}>Received</option>`))}
+    ${field('Amount (₹)',input({name:'amount',inputmode:'decimal',required:true,value:v.amount,placeholder:'0.00'}))}
+    ${field('Date',input({type:'date',name:'date',required:true,value:v.date,max:istDate()}))}
+    <label class="field">Account<select class="input" name="account" required><option value="">Choose…</option>${open.map(a=>`<option value="${esc(a.id)}" ${a.id===v.accountId?'selected':''}>${esc(a.name)}${a.last4?` ·${esc(a.last4)}`:''}</option>`).join('')}</select></label>
+    <label class="field wide">Paid to / from<input class="input" name="payee" maxlength="160" required autocomplete="off" value="${esc(v.payee)}" placeholder="Who you paid, or who paid you"></label>
+    <label class="field wide">Category<select class="input" name="category"><option value="">Suggest one for me</option>${categoryOptions(s,v.category)}</select></label>
+    <label class="field wide">Note (optional)<input class="input" name="note" maxlength="4000" autocomplete="off" value="${esc(v.note)}"></label></div>
+   ${open.length?'':'<p class="notice">Add a bank account first (Statements → Bank accounts). For cash, add a Wallet account named Cash.</p>'}
+   <p class="sub">It waits in Transactions until a statement row for the same amount and account, within 3 days, replaces it and keeps your title, category and note. A cash payment stays as you entered it.</p>
+   <p class="notice error" role="alert" hidden id="capture-error"></p></form>`,
+   `${back?btn(`Back`,{type:'button',data:{'capture-back':true}}):''}${btn(`Add transaction`,{variant:'primary',type:'submit',id:'capture-save',attrs:{form:'capture-hand'}})}`);
+  bindModal();const backBtn=$('[data-capture-back]');if(backBtn)backBtn.onclick=choose;
+  const form=$('#capture-hand'),error=$('#capture-error'),fail=m=>{error.textContent=m;error.hidden=false;};
+  form.oninput=()=>{error.hidden=true;};
+  form.onsubmit=async e=>{e.preventDefault();const f=new FormData(form),value=parseMoney(String(f.get('amount')||'').replace(/^-/,'')),st=state();
+   const category=String(f.get('category')||''),amount=value?(f.get('direction')==='credit'?Math.abs(value):-Math.abs(value)):0;
+   let t;try{t=newByHand(st,{accountId:String(f.get('account')||''),amount,date:String(f.get('date')||''),payee:String(f.get('payee')||''),category,kind:category?categoryLookup(st)(category).kind:'',note:String(f.get('note')||'')});}catch(err){return fail(err.message);}
+   const button=$('#capture-save');button.disabled=true;
+   st.transactions.push(t);
+   if(!await save(`Added by hand: ${t.displayName} (${money(t.amount)})`)){button.disabled=false;return;}
+   $('#modal').close();render();toast(t.review?`Added. ${t.displayName} waits in Needs review for its category.`:`Added ${t.displayName}, ${money(Math.abs(t.amount))}`);};
+  setTimeout(()=>form.elements[v.accountId?'amount':'account']?.focus(),50);
  }
  function messageStep(text=''){
   modal('UPI or bank message',`<form id="capture-message" class="capture-form"><label class="field">Message<textarea class="input" name="text" rows="6" maxlength="2000" required placeholder="Paste the SMS or app notification, for example: Sent Rs.450.00 From HDFC Bank A/C *4821 To SWIGGY On 20/10/26 Ref 628512345678">${esc(text)}</textarea></label>
@@ -140,5 +171,5 @@ export function createCaptureViews({getState,save,render,toast,modal,bindModal,e
    if(file)readPhoto(file);else if(data.text?.trim()){messageStep(data.text);readMessage(data.text);}else choose();
   }catch{toast('That shared item could not be opened. Please share it again.');}
  }
- return {open:choose,openShared,viewReceipts,inboxStrip};
+ return {open:choose,typeIn:values=>handStep(values,false),openShared,viewReceipts,inboxStrip};
 }

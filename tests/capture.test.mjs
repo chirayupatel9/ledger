@@ -83,3 +83,27 @@ test('PDF invoices: invoice totals, the seller on a "Sold by" line, and taxable 
  assert.equal(parseReceiptText('BESCOM\nBill Date: 05/10/2026\nUnits 245\nAmount Payable Rs. 1,845.00',{today}).total,184500);
  assert.equal(parseReceiptText('Order Summary\nItems 2\nOrder Total ₹ 2,499.00',{today}).total,249900);
 });
+import {newByHand,typeFor,relinkReplaced} from '../packages/domain/capture.js';
+test('a payment typed in: your title and words, your category settled or one suggested for review, a valid record',()=>{
+ const s=ledger();s.accounts.push({id:'w',name:'Cash',bank:'',type:'Wallet',last4:'',currency:'INR',archived:false});
+ const milk=newByHand(s,{accountId:'w',amount:-60000,date:'2026-10-21',payee:'  Ramesh   (milk) ',category:'Groceries',kind:'expense',note:'October'});
+ assert.deepEqual([milk.source,milk.description,milk.displayName,milk.category,milk.type,milk.review,milk.note,milk.statementId],['manual','Ramesh (milk)','Ramesh (milk)','Groceries','Expense',false,'October',undefined]);
+ const swiggy=newByHand(s,{accountId:'h',amount:-45000,date:'2026-10-21',payee:'Swiggy'});
+ assert.deepEqual([swiggy.category,swiggy.review],['Food & dining',true],'no category chosen: suggested, waiting in Needs review');
+ assert.equal(newByHand(s,{accountId:'h',amount:120000,date:'2026-10-21',payee:'Amazon',category:'Shopping',kind:'expense'}).type,'Refund','money in under a spending category');
+ assert.deepEqual(['Transfers','Salary','Shopping'].map((c,i)=>typeFor(c,[-1,5,-1][i],['other','income','expense'][i])),['Transfer','Income','Expense']);
+ assert.throws(()=>newByHand(s,{accountId:'h',amount:-1,date:'2026-10-21',payee:' '}),/who you paid/);
+ assert.throws(()=>newByHand(s,{accountId:'h',amount:0,date:'2026-10-21',payee:'X'}),/amount/);
+ assert.throws(()=>newByHand(s,{accountId:'',amount:-1,date:'2026-10-21',payee:'X'}),/Choose the account/);
+ s.transactions.push(milk,swiggy);
+ assert.equal(validateLedger(structuredClone(s)).transactions.find(t=>t.id===milk.id).source,'manual');
+ const map=phoneReplacements(s.transactions,[{id:'n1',accountId:'h',date:'2026-10-23',description:'UPI-SWIGGY-628599990001',amount:-45000,category:'Food & dining',type:'Expense',review:true}]);
+ assert.deepEqual([...map],[['n1',swiggy.id]],'the statement row replaces it; the cash one stays');
+});
+test('the statement row keeps a business share and what the tax pages link to',()=>{
+ const phone={id:'p',accountId:'h',amount:-150000,date:'2026-10-21',description:'AWS',category:'Bills & utilities',type:'Expense',review:false,source:'manual',business:{head:'software',pct:100,method:'card'}};
+ assert.deepEqual(carryOver(phone,{id:'n',accountId:'h',amount:-150000,date:'2026-10-22',description:'AWS EMEA',category:'Uncategorized',type:'Expense',review:true}).business,phone.business);
+ const s={remittances:[{id:'r',transactionId:'p1'}],assets:[{id:'a',transactionId:'p2'},{id:'b',transactionId:'keep'}],taxPayments:[{id:'t',transactionId:'p3'},{id:'u'}]};
+ assert.equal(relinkReplaced(s,new Map([['p1','n1'],['p2','n2'],['p3','n3']])),3);
+ assert.deepEqual([s.remittances[0].transactionId,s.assets[0].transactionId,s.assets[1].transactionId,s.taxPayments[0].transactionId,s.taxPayments[1].transactionId],['n1','n2','keep','n3',undefined]);
+});
