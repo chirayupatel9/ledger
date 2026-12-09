@@ -9,6 +9,7 @@ import {assetBlocks,depreciationSchedule,daysInUse,businessCost,assetPayments} f
 import {caFiles,csvText} from './ca-export.js';
 import {invoicePdf,invoiceFileName,gstinPattern} from './invoice-document.js';
 import {fmtDate,istDate} from './format.js';
+import {newByHand} from './capture.js';
 import {btn,field,input,select,options} from './ui.js';
 // The Tax page: your assumptions for the year (hours, rate, a raise, the exchange rate, expenses and receipts so far),
 // saved in the ledger as taxProfile, and the estimate tax-profile.js makes from them: tax under each regime in its own
@@ -156,7 +157,8 @@ export function createTaxViews({getState,money,esc,icon,save=null,render=()=>{},
     :'<p class="insight">No payments recorded yet for this year.</p>'}
    <form class="settings-body tax-pay-form" id="tax-pay-form" novalidate><h3>${e?'Edit payment':'Add a payment'}</h3><div class="form-grid">
     ${field('Paid on',input({type:'date',name:'paidOn',required:true,value:e?.paidOn||'',min:`${Math.min(year,...taxYears)}-04-01`,max:`${year+2}-03-31`}))}${field('Amount (₹)',input({type:'text',name:'amount',inputmode:'decimal',autocomplete:'off',required:true,value:e?show(e.amountPaise,100):''}))}
-    ${field('Kind',select({name:'kind'},options([{value:'advance',label:'Advance tax'},{value:'self-assessment',label:'Self-assessment tax'}],e?.kind||'advance')))}${taxYears.filter(y=>y<=year).length>1?field('<span>For <small class="sub">self-assessment tax</small></span>',select({name:'forYear'},options(taxYears.filter(y=>y<=year).map(y=>({value:String(y),label:rulesFor(y).yearLabel})),String(e?.forYear??year)))):''}${field('<span>Challan reference <small class="sub">optional, never your PAN</small></span>',input({type:'text',name:'challanRef',autocomplete:'off',maxlength:40,value:e?.challanRef||''}))}</div>
+    ${field('Kind',select({name:'kind'},options([{value:'advance',label:'Advance tax'},{value:'self-assessment',label:'Self-assessment tax'}],e?.kind||'advance')))}${taxYears.filter(y=>y<=year).length>1?field('<span>For <small class="sub">self-assessment tax</small></span>',select({name:'forYear'},options(taxYears.filter(y=>y<=year).map(y=>({value:String(y),label:rulesFor(y).yearLabel})),String(e?.forYear??year)))):''}${field('<span>Challan reference <small class="sub">optional, never your PAN</small></span>',input({type:'text',name:'challanRef',autocomplete:'off',maxlength:40,value:e?.challanRef||''}))}
+    ${e?.transactionId?'':field('In Transactions',select({name:'addTo'},options([{value:'',label:'Don’t add it'},...addTo(st)],'')))}</div>
     <div class="tax-actions">${btn(e?'Save payment':'Add payment',{variant:'primary',type:'submit',id:'tax-pay-save'})}${e?btn('Cancel',{id:'tax-pay-cancel',type:'button'}):''}</div></form></div>`;
  }
  function monthsCard(e){
@@ -255,6 +257,10 @@ export function createTaxViews({getState,money,esc,icon,save=null,render=()=>{},
  }
  function fircCell(r){return r.fircFileId?`<a href="/api/files/${encodeURIComponent(r.fircFileId)}" download>${icon('download',12)} ${r.fircRef?esc(r.fircRef):'FIRC'}</a>`:r.fircRef?esc(r.fircRef):'<span class="sub">—</span>';}
  function remitCheck(r){const c=fxCheck(r);return c.ok?'':`<span class="tax-short" title="Expected about ${money(c.expected)} from the rate and fee">${icon('alert',12)} Check the rate</span>`;}
+ // Accounts a record on these pages can add its payment to, when your statement doesn't show it yet: "new:<account id>".
+ // The row is a typed-in payment (capture.js), replaced by the statement's own row on import; the link follows it.
+ const addTo=(st,{credit=false}={})=>(st.accounts||[]).filter(a=>!a.archived&&a.type!=='Investment'&&!(credit&&a.type==='Credit card')).map(a=>({value:'new:'+a.id,label:`Add it to Transactions · ${a.name}`}));
+ const newIn=value=>String(value||'').startsWith('new:')?String(value).slice(4):'';
  function remitFormHtml(year){
   const v=remitForm.values,st=getState(),client=v.kind!=='own';
   // The year's paid invoices no other client transfer covers yet, and those this one covers.
@@ -270,7 +276,7 @@ export function createTaxViews({getState,money,esc,icon,save=null,render=()=>{},
    ${field('Dollars sent ($)',input({type:'text',name:'usd',inputmode:'decimal',autocomplete:'off',required:true,value:show(v.usdCents,100)}))}${field('Rupees per dollar',input({type:'text',name:'rate',inputmode:'decimal',autocomplete:'off',required:true,value:show(v.rateE4,10000,4)}))}
    ${field('<span>Fee <small class="sub">optional</small></span>',input({type:'text',name:'fee',inputmode:'decimal',autocomplete:'off',value:v.feeAmount?show(v.feeAmount,100):''}))}${field('Fee in',select({name:'feeCurrency'},options([{value:'USD',label:'Dollars'},{value:'INR',label:'Rupees'}],v.feeCurrency||'USD')))}
    ${field('Rupees credited (₹)',input({type:'text',name:'inr',inputmode:'decimal',autocomplete:'off',required:true,value:show(v.inrPaise,100)}))}
-   ${field('Bank credit',select({name:'transactionId'},options([{value:'',label:'Not linked'},...credits.map(t=>({value:t.id,label:label(t)}))],v.transactionId||'')))}
+   ${field('Bank credit',select({name:'transactionId'},options([{value:'',label:'Not linked'},...credits.map(t=>({value:t.id,label:label(t)})),...addTo(st,{credit:true})],v.transactionId||'')))}
    ${field('<span>FIRC reference <small class="sub">optional, never your PAN</small></span>',input({type:'text',name:'fircRef',autocomplete:'off',maxlength:60,value:v.fircRef||''}))}
    ${keyed?field(`<span>FIRC copy <small class="sub">PDF or photo, stored encrypted${v.fircFileId?' · one is attached':''}</small></span>`,`<input class="input" type="file" name="firc" accept=".pdf,.jpg,.jpeg,.png,.webp">`):''}</div>
    ${keyed?'':`<p class="sub tax-firc-note">${icon('shield',12)} FIRC copies can be attached once stored files are encrypted on your server. Until then, keep the reference only.</p>`}
@@ -334,7 +340,7 @@ export function createTaxViews({getState,money,esc,icon,save=null,render=()=>{},
   const v=assetForm.values,st=getState(),taken=assetPayments(st);taken.delete(v.transactionId);
   const buys=st.transactions.filter(t=>t.amount<=-500000&&t.date>=`${year}-04-01`&&t.date<=`${year+1}-03-31`&&!taken.has(t.id)).sort((a,b)=>a.amount-b.amount).slice(0,60);
   return `<form class="settings-body tax-pay-form" id="tax-asset-form" novalidate><h3>${assetForm.id?`Edit ${esc(v.name||'asset')}`:'Add an asset'}</h3><div class="form-grid">
-   ${field('Bought with',select({name:'transactionId'},options([{value:'',label:'Not from your bank'},...buys.map(t=>({value:t.id,label:`${fmtDate(t.date)} · ${transactionLabel(t,st.titleRules||[]).title} · ${money(-t.amount)}`}))],v.transactionId||'')))}
+   ${field('Bought with',select({name:'transactionId'},options([{value:'',label:'Not from your bank'},...buys.map(t=>({value:t.id,label:`${fmtDate(t.date)} · ${transactionLabel(t,st.titleRules||[]).title} · ${money(-t.amount)}`})),...addTo(st)],v.transactionId||'')))}
    ${field('What it is',input({type:'text',name:'name',maxlength:120,autocomplete:'off',required:true,value:v.name||'',placeholder:'e.g. MacBook Pro 14'}))}
    ${field('Block',select({name:'block'},options(assetBlocks.map(b=>({value:b.id,label:`${b.label} · ${rulesFor(year).depreciation[b.id]}%`})),v.block||'computers')))}
    ${field('Cost (₹)',input({type:'text',name:'cost',inputmode:'decimal',autocomplete:'off',required:true,value:show(v.costPaise,100)}))}${field('<span>Put to use on <small class="sub">half rate if under 180 days</small></span>',input({type:'date',name:'putToUseOn',required:true,value:v.putToUseOn||''}))}
@@ -435,8 +441,10 @@ export function createTaxViews({getState,money,esc,icon,save=null,render=()=>{},
    const amount=parse(v.amount,100);if(!amount)return bad('amount','Enter the amount paid, above zero.');
    const ref=String(v.challanRef||'').trim();if(ref&&(!/^[A-Za-z0-9-]{1,40}$/.test(ref)||/[A-Z]{5}[0-9]{4}[A-Z]/i.test(ref)))return bad('challanRef','Use up to 40 letters, digits or dashes for the challan reference, and never your PAN.');
    const old=editing&&(getState().taxPayments||[]).find(p=>p.id===editing);
-   const payment={id:old?.id||crypto.randomUUID(),paidOn:v.paidOn,amountPaise:amount,kind:self?'self-assessment':'advance',...(self?{forYear}:{}),...(ref?{challanRef:ref}:{}),...(old?.transactionId?{transactionId:old.transactionId}:{})};
-   store(st=>{st.taxPayments=[...(st.taxPayments||[]).filter(p=>p.id!==payment.id),payment];},old?'Tax payment updated':'Tax payment recorded',old?'Payment updated':`Recorded ${money(amount)} paid on ${fmtDate(v.paidOn)}`);
+   // Not in your bank yet: the payment becomes a typed-in one (category Taxes), linked to this record.
+   const account=!old?.transactionId&&newIn(v.addTo),added=account?newByHand(getState(),{accountId:account,amount:-amount,date:v.paidOn,payee:self?'Self-assessment tax':'Advance tax',category:'Taxes',kind:'expense',...(ref?{note:`Challan ${ref}`}:{})}):null;
+   const payment={id:old?.id||crypto.randomUUID(),paidOn:v.paidOn,amountPaise:amount,kind:self?'self-assessment':'advance',...(self?{forYear}:{}),...(ref?{challanRef:ref}:{}),...(added?{transactionId:added.id}:old?.transactionId?{transactionId:old.transactionId}:{})};
+   store(st=>{st.taxPayments=[...(st.taxPayments||[]).filter(p=>p.id!==payment.id),payment];if(added)st.transactions.push(added);},old?'Tax payment updated':'Tax payment recorded',old?'Payment updated':`Recorded ${money(amount)} paid on ${fmtDate(v.paidOn)}${added?', and added it to Transactions':''}`);
   };
  }
  function bindView(){
@@ -556,11 +564,15 @@ export function createTaxViews({getState,money,esc,icon,save=null,render=()=>{},
    const remittance={id,kind:v.kind,...(v.sentOn?{sentOn:v.sentOn}:{}),creditedOn:v.creditedOn,usdCents:v.usdCents,...(v.feeAmount?{feeAmount:v.feeAmount,feeCurrency:v.feeCurrency}:{}),rateE4:v.rateE4,inrPaise:v.inrPaise,
     ...(v.kind==='client'&&v.invoiceIds.length?{invoiceIds:v.invoiceIds}:{}),...(v.fircRef?{fircRef:v.fircRef}:{}),...(fircFileId?{fircFileId}:{}),...(v.transactionId?{transactionId:v.transactionId}:{})};
    remitForm.values=structuredClone(remittance); // what the form shows again if the save fails
-   const linked=v.transactionId&&st().transactions.find(t=>t.id===v.transactionId);
+   // No bank credit yet: the rupees credited become a typed-in credit in that account, linked to this transfer.
+   const account=newIn(v.transactionId),added=account?newByHand(st(),{accountId:account,amount:v.inrPaise,date:v.creditedOn,payee:v.kind==='client'?'Client payment from abroad':'Own money from abroad'}):null;
+   if(added)remittance.transactionId=added.id;
+   const linked=added||(v.transactionId&&st().transactions.find(t=>t.id===v.transactionId));
    store(s=>{s.remittances=[...(s.remittances||[]).filter(r=>r.id!==id),remittance];
+    if(added)s.transactions.push(added);
     // The bank credit now says what it is: business income, or a transfer of your own money.
     if(linked)s.transactions=s.transactions.map(t=>t.id===linked.id?linkedCredit(t,v.kind):t);},
-    old?'Transfer from abroad updated':'Transfer from abroad recorded',`${old?'Saved':'Recorded'}: ${usd(v.usdCents)} → ${money(v.inrPaise)}${linked?`, and the bank credit is now ${v.kind==='client'?'business income':'a transfer'}`:''}`);
+    old?'Transfer from abroad updated':'Transfer from abroad recorded',`${old?'Saved':'Recorded'}: ${usd(v.usdCents)} → ${money(v.inrPaise)}${added?`, added to Transactions as ${v.kind==='client'?'business income':'a transfer'}`:linked?`, and the bank credit is now ${v.kind==='client'?'business income':'a transfer'}`:''}`);
   };
  }
  function bindExpenses(){
@@ -611,8 +623,10 @@ export function createTaxViews({getState,money,esc,icon,save=null,render=()=>{},
    const pct=/^\d{1,3}$/.test(String(v.pct).trim())?Number(v.pct):0;if(pct<1||pct>100)return refuse(form,'pct','Enter the business share as a whole number from 1 to 100.');
    if(v.disposedOn&&(!isDay(v.disposedOn)||v.disposedOn<v.putToUseOn))return refuse(form,'disposedOn','The sale date can’t be before it was put to use.');
    const sale=v.disposedOn?parse(v.sale||'',100):undefined;if(sale===null)return refuse(form,'sale','Enter the sale price in rupees, or leave it empty.');if(!v.disposedOn&&String(v.sale||'').trim())return refuse(form,'disposedOn','Enter the date it was sold.');
-   const asset={id,name,block:assetBlocks.some(b=>b.id===v.block)?v.block:'computers',costPaise:cost,putToUseOn:v.putToUseOn,businessPct:pct,...(v.transactionId?{transactionId:v.transactionId}:{}),...(v.disposedOn?{disposedOn:v.disposedOn,...(sale!==undefined?{salePaise:sale}:{})}:{})};
-   store(s=>{s.assets=[...(s.assets||[]).filter(a=>a.id!==id),asset];},assetForm.id?'Asset updated':'Asset added',`${name}: ${money(businessCost(asset))} in ${blockLabel[asset.block]}`);};
+   // Not in your bank yet: the purchase becomes a typed-in payment on the day you started using it, linked to the asset.
+   const account=newIn(v.transactionId),added=account?newByHand(st(),{accountId:account,amount:-cost,date:v.putToUseOn,payee:name}):null;
+   const asset={id,name,block:assetBlocks.some(b=>b.id===v.block)?v.block:'computers',costPaise:cost,putToUseOn:v.putToUseOn,businessPct:pct,...(added?{transactionId:added.id}:v.transactionId?{transactionId:v.transactionId}:{}),...(v.disposedOn?{disposedOn:v.disposedOn,...(sale!==undefined?{salePaise:sale}:{})}:{})};
+   store(s=>{s.assets=[...(s.assets||[]).filter(a=>a.id!==id),asset];if(added)s.transactions.push(added);},assetForm.id?'Asset updated':'Asset added',`${name}: ${money(businessCost(asset))} in ${blockLabel[asset.block]}${added?', and the payment is in Transactions':''}`);};
  }
  function bindExports(){
   const year=filesYear(profileYear(profile(),today())),get=()=>caFiles(getState(),{year,today:today()}),send=f=>download?.(csvText(f.rows),f.name,'text/csv;charset=utf-8');
