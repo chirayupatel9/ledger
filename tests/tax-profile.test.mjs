@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {taxEstimate,scenarioRates,startMonth,profileYear,taxYearOf,paymentSuggestions,yearPayments} from '../packages/domain/tax-profile.js';
+import {taxEstimate,scenarioRates,startMonth,profileYear,taxYearOf,paymentSuggestions,yearPayments,paymentYear,yearTurn,nextYearProfile} from '../packages/domain/tax-profile.js';
 import {validateLedger} from '../apps/api/dist/packages/domain/ledger-validation.js';
 
 const r=rupees=>Math.round(rupees*100);
@@ -41,7 +41,21 @@ test('missing inputs, the default month and the year',()=>{
  assert.deepEqual(taxEstimate({year:2025},{today}),{ready:false,year:null,missing:[]});
  assert.equal(startMonth({},2026,today),'2026-12','this month when it is inside the year');
  assert.equal(startMonth({},2026,'2027-05-01'),'2026-04');
- assert.deepEqual([taxYearOf('2027-03-31'),taxYearOf('2027-04-01'),profileYear(null,'2027-04-01')],[2026,2027,null]);
+ assert.deepEqual([taxYearOf('2027-03-31'),taxYearOf('2027-04-01'),profileYear(null,'2027-04-01')],[2026,2027,2026],'after March, with no rules for 2027-28 yet, the page stays on 2026-27');
+});
+
+test('a year that has ended: the page says so, and offers the next year once Ledger has its rules',()=>{
+ const two=[2026,2027];
+ assert.equal(yearTurn(2026,'2027-03-31'),null,'31 March is still the year');
+ assert.deepEqual(yearTurn(2026,'2027-04-01'),{ended:2026,next:null},'no rules for 2027-28 yet');
+ assert.deepEqual(yearTurn(2026,'2027-04-01',two),{ended:2026,next:2027});
+ assert.deepEqual([profileYear({year:2026},'2027-06-01',two),profileYear({},'2027-06-01',two),profileYear({year:2025},'2027-06-01',two)],[2026,2027,null],'a saved year stays until you move on');
+ assert.equal(yearTurn(2027,'2027-06-01',two),null);
+ const old={year:2026,regime:'new',method:'actual',notPayments:['t3'],oldRegime:{c80:r(150000)},openingWdv:{computers:r(50000)},
+  scenario:{fromMonth:'2026-05',hoursPerMonth:20000,centsPerHour:4500,rateE4:950000,expensesPaise:r(400000),receiptsYtdPaise:r(100000),raise:{centsPerHour:5500,from:'2027-01-01'}}};
+ assert.deepEqual(nextYearProfile(old,{year:2027,closing:{computers:r(174000),furniture:0}}),{regime:'new',method:'actual',notPayments:['t3'],year:2027,
+  scenario:{hoursPerMonth:20000,centsPerHour:5500,rateE4:950000,expensesPaise:r(400000)},openingWdv:{computers:r(174000)}},'the raised $55 becomes the rate; the start month, receipts so far and deductions stay with 2026-27');
+ assert.deepEqual(nextYearProfile({year:2026},{year:2027,closing:{}}),{year:2027});
 });
 
 const ledger=taxProfile=>({schemaVersion:2,accounts:[],transactions:[],statements:[],rules:[],...(taxProfile!==undefined?{taxProfile}:{})});
@@ -72,6 +86,33 @@ test('recorded advance tax gives paid, shortfall, interest and what is left for 
  const s=taxEstimate(handoff(),{today,payments}).schedule;
  assert.deepEqual(s.instalments.slice(0,2).map(i=>[i.paid/100,i.shortfall/100,i.status,i.interest/100]),[[330000,61506,'short',0],[930000,244518,'short',7335]],'June is above the 12% safe harbour; September is below 36%');
  assert.deepEqual(s.next,{date:'2026-12-15',percent:75,due:r(1957530),paid:r(930000),toPay:r(1027530),daysLeft:7},'self-assessment tax does not count towards the instalments');
+});
+
+test('self-assessment tax paid after 31 March counts for the year it is for',()=>{
+ const july=debit('t8','2027-07-20','SELF ASSESSMENT TAX ITNS 280 AY 27-28',200000),april=debit('t9','2027-04-10','ADVANCE TAX FY 27-28',50000),late=debit('t10','2028-01-05','SELF ASSESSMENT TAX',1000);
+ const found=paymentSuggestions({transactions:[...bank,july,april,late]},{year:2026});
+ assert.deepEqual(found.map(f=>[f.transaction.id,f.kind,f.forYear]),[['t1','advance',undefined],['t2','advance',undefined],['t3','self-assessment',2026],['t8','self-assessment',2026]],'next year’s advance tax and self-assessment after December are left out');
+ const payments=[{id:'s1',paidOn:'2027-07-20',amountPaise:r(200000),kind:'self-assessment',forYear:2026},{id:'s2',paidOn:'2027-07-21',amountPaise:r(1000),kind:'self-assessment'},{id:'a1',paidOn:'2026-09-15',amountPaise:r(600000),kind:'advance'}];
+ assert.deepEqual(yearPayments(payments,2026).map(p=>p.id),['a1','s1'],'s2 has no year of its own, so it counts for 2027-28');
+ assert.deepEqual(payments.map(paymentYear),[2026,2027,2026]);
+ assert.equal(taxEstimate(handoff(),{today:'2027-07-25',payments}).schedule.paid,r(600000),'self-assessment tax never counts as advance tax');
+ const v=validateLedger(withPayments([pay('s1',{paidOn:'2027-07-20',kind:'self-assessment',forYear:2026}),pay('s2',{paidOn:'2026-11-20',kind:'self-assessment',forYear:2026})]));
+ assert.deepEqual(v.taxPayments.map(p=>p.forYear),[2026,2026]);
+ for(const bad of [pay('x',{forYear:2026}),pay('x',{kind:'self-assessment',paidOn:'2028-04-01',forYear:2026}),pay('x',{kind:'self-assessment',paidOn:'2026-03-31',forYear:2026}),pay('x',{kind:'self-assessment',forYear:'2026'})])
+  assert.throws(()=>validateLedger(withPayments([bad])),/tax payment year/,JSON.stringify(bad));
+});
+
+test('default interest (234B): 1% a month from April while advance tax is under 90%, less self-assessment as paid',()=>{
+ // Tax ₹26,10,040; ₹9,30,000 of advance tax (36%), so ₹16,80,040 is unpaid: 1% of ₹16,80,000 is ₹16,800 a month.
+ const advance=[{id:'p1',paidOn:'2026-06-10',amountPaise:r(330000),kind:'advance'},{id:'p2',paidOn:'2026-09-15',amountPaise:r(600000),kind:'advance'}];
+ const d=(on,extra=[])=>taxEstimate(handoff(),{today:on,payments:[...advance,...extra]}).schedule.defaultInterest;
+ assert.deepEqual(d('2026-12-08'),{applies:true,unpaid:r(1680040),perMonth:r(16800),months:0,amount:0},'before April: nothing yet, ₹16,800 a month if it stays unpaid');
+ assert.deepEqual(d('2027-07-25'),{applies:true,unpaid:r(1680040),perMonth:r(16800),months:4,amount:r(67200)},'April to July');
+ const self=amount=>({id:'s1',paidOn:'2027-07-20',amountPaise:r(amount),kind:'self-assessment',forYear:2026});
+ assert.deepEqual([d('2027-07-25',[self(200000)]).amount,d('2027-08-10',[self(200000)]).amount,d('2027-08-10',[self(200000)]).perMonth],[r(67200),r(82000),r(14800)],'July still on the full amount; August on ₹14,80,000');
+ const all={...self(1680040),paidOn:'2027-05-10'};
+ assert.deepEqual(d('2027-09-01',[all]),{applies:true,unpaid:0,perMonth:0,months:2,amount:r(33600)},'paid in full in May: April and May only');
+ assert.deepEqual(d('2027-07-25',[{id:'p3',paidOn:'2027-03-10',amountPaise:r(1420000),kind:'advance'}]),{applies:false,unpaid:0,perMonth:0,months:0,amount:0},'₹23,50,000 by March is over 90%: no default interest');
 });
 
 const withPayments=(taxPayments,extra={})=>({...ledger(),accounts:[account],transactions:bank,taxPayments,...extra});

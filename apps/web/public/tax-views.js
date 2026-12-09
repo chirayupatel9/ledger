@@ -1,6 +1,6 @@
-import {taxEstimate,profileYear,startMonth,taxYearOf,yearPayments,paymentSuggestions,yearActuals,deductionSuggestions,breakEven} from './tax-profile.js';
+import {taxEstimate,profileYear,startMonth,taxYearOf,yearPayments,paymentSuggestions,yearActuals,deductionSuggestions,breakEven,yearTurn,nextYearProfile} from './tax-profile.js';
 import {transactionLabel} from './transaction-labels.js';
-import {rulesFor} from './tax-rules.js';
+import {rulesFor,taxYears} from './tax-rules.js';
 import {rateOn} from './income-tax.js';
 import {effectiveRates,invoiceDraft,invoiceSummary,invoiceAmount,addDays,paymentTermDays} from './contracting.js';
 import {toInr,feeInr,fxCheck,yearRemittances,linkedCredit,unmatchedCredits,remittanceSummary} from './remittances.js';
@@ -16,7 +16,7 @@ import {btn,field,input,select,options} from './ui.js';
 // The Income tab keeps your hourly rate over time and the invoices you send; the Receipts tab, the transfers that
 // brought the money to India.
 export function createTaxViews({getState,money,esc,icon,save=null,render=()=>{},toast=()=>{},api=null,download=null}){
- let draft=null,tab=null,busy=false;
+ let draft=null,tab=null,busy=false,exportYear=null; // exportYear: an earlier year chosen for the CA files
  const saved=()=>getState().taxProfile||{};
  const profile=()=>draft||saved();
  // "Not this" on a suggested payment is saved at once, so it never makes the assumptions dirty.
@@ -124,13 +124,23 @@ export function createTaxViews({getState,money,esc,icon,save=null,render=()=>{},
     <tr class="tax-compare-total"><td><b>Total tax</b></td><td class="amount"><b>${money(n.total)}</b></td><td class="amount"><b>${money(o.total)}</b></td></tr><tr><td>Of taxable income</td><td class="amount">${n.effectivePercent.toLocaleString('en-IN')}%</td><td class="amount">${o.effectivePercent.toLocaleString('en-IN')}%</td></tr></tbody></table></div>
    ${foundList.length?`<div class="settings-body tax-found-deductions"><p class="sub">Your tagged payments this year point to ${foundList.map(([k,v])=>`${esc(caps[k].label)} ${money(v,true)}${caps[k].limit&&v>caps[k].limit*100?` (capped at ${money(caps[k].limit*100,true)})`:''}`).join(', ')}.</p>${more.length?btn('Use these in the Old regime tab',{id:'tax-use-deductions',type:'button'}):'<p class="sub">The Old regime tab already has at least these.</p>'}</div>`:''}</div>`;
  }
+ // Default interest (234B): before April, what it would add each month if advance tax stays under 90%; after March, the
+ // estimate so far and what each further month adds until the rest is paid as self-assessment tax.
+ function defaultNote(e){
+  const d=e.schedule.defaultInterest,sec=esc(rulesFor(e.year).sections.advanceTaxDefault.old),ended=today()>`${e.year+1}-03-31`;
+  if(!d?.applies)return '';
+  const rule=`An estimate using the 1961 Act rule (section ${sec}): 1% a month from April on the tax still unpaid, while advance tax paid by 31 March is under 90% of the tax. Confirm with your CA.`;
+  return `<p class="insight" id="tax-default-interest">${icon('alert',12)} ${ended?`Default interest so far: <b>${money(d.amount,true)}</b> for ${d.months} month${d.months===1?'':'s'}.${d.unpaid?` It adds about <b>${money(d.perMonth,true)}</b> a month until the ${money(d.unpaid,true)} still unpaid is paid as self-assessment tax.`:' The rest is paid, so it stops there.'}`
+   :`If advance tax by 31 March stays under 90% of the tax, default interest of about <b>${money(d.perMonth,true)}</b> a month runs from April until the rest is paid.`} ${rule}</p>`;
+ }
  function scheduleCard(e){
   const s=e.schedule,days=n=>`${n} day${n===1?'':'s'}`;
   const status=i=>i.status==='short'?`<span class="tax-short">${icon('alert',12)} Short ${money(i.shortfall,true)}</span>`:i.status==='paid'?`<span class="tax-paid">${icon('check',12)} Paid</span>`
    :s.next?.date===i.date?`<b>Next</b> · ${days(s.next.daysLeft)}${s.next.toPay?` · ${money(s.next.toPay,true)} to pay`:' · paid'}`:'Upcoming';
   return `<div class="card tax-schedule"><div class="card-head"><div><h2>Advance tax</h2><p class="sub">How much of the year’s estimated tax to have paid by each date, against the advance tax you recorded below.</p></div></div>
    ${s.required?`<div class="table-wrap"><table><thead><tr><th>Pay by</th><th class="tax-share">Share</th><th class="amount">Due by then</th><th class="amount">Paid by then</th><th>Status</th></tr></thead><tbody>${s.instalments.map(i=>`<tr><td>${fmtDate(i.date)}</td><td class="tax-share">${i.percent}%</td><td class="amount">${money(i.due,true)}</td><td class="amount">${money(i.paid,true)}</td><td class="tax-status">${status(i)}</td></tr>`).join('')}</tbody></table></div>
-    ${s.interest?`<p class="insight">Deferral interest so far: <b>${money(s.interest,true)}</b>. An estimate using the 1961 Act rule (section ${esc(rulesFor(e.year).sections.advanceTaxInterest.old)}): 1% a month on each shortfall. Confirm with your CA.</p>`:''}`
+    ${s.interest?`<p class="insight">Deferral interest so far: <b>${money(s.interest,true)}</b>. An estimate using the 1961 Act rule (section ${esc(rulesFor(e.year).sections.advanceTaxInterest.old)}): 1% a month on each shortfall. Confirm with your CA.</p>`:''}
+    ${defaultNote(e)}`
     :'<p class="insight">No advance tax is due: the estimated tax is under ₹10,000.</p>'}</div>`;
  }
  // Payments: what you recorded, what your bank shows that is not recorded yet, and a form to add or edit one.
@@ -138,15 +148,15 @@ export function createTaxViews({getState,money,esc,icon,save=null,render=()=>{},
   const st=getState(),list=yearPayments(st.taxPayments,year),found=paymentSuggestions(st,{year}),kinds={advance:'Advance tax','self-assessment':'Self-assessment tax'};
   const e=editing&&list.find(p=>p.id===editing),label=t=>esc(transactionLabel(t,st.titleRules||[]).title);
   const advance=list.filter(p=>p.kind==='advance').reduce((v,p)=>v+p.amountPaise,0),self=list.filter(p=>p.kind!=='advance').reduce((v,p)=>v+p.amountPaise,0);
-  return `<div class="card tax-payments" id="tax-payments"><div class="card-head"><div><h2>Tax payments</h2><p class="sub">Income tax you paid this year. Advance tax counts towards the dates above; self-assessment tax does not.</p></div></div>
+  return `<div class="card tax-payments" id="tax-payments"><div class="card-head"><div><h2>Tax payments</h2><p class="sub">Income tax you paid for this year. Advance tax counts towards the dates above; self-assessment tax, often paid after 31 March, does not.</p></div></div>
    ${found.length?`<div class="report-label">Found in your transactions</div>${found.map(f=>`<div class="report-line tax-found"><span>${fmtDate(f.paidOn)} · ${label(f.transaction)} <small class="sub">${kinds[f.kind]} · ${esc(f.transaction.account)}</small></span><span class="tax-line-actions"><b>${money(f.amountPaise)}</b>${btn('Record',{variant:'primary',data:{'pay-record':f.transaction.id}})}${btn('Not this',{data:{'pay-skip':f.transaction.id}})}</span></div>`).join('')}`:''}
    <div class="report-label">Recorded</div>
-   ${list.length?list.map(p=>`<div class="report-line"><span>${fmtDate(p.paidOn)} · ${kinds[p.kind]}${p.challanRef?` <small class="sub">challan ${esc(p.challanRef)}</small>`:''}${p.transactionId?' <small class="sub">· from your bank</small>':''}</span><span class="tax-line-actions"><b>${money(p.amountPaise)}</b>${btn('Edit',{data:{'pay-edit':p.id}})}${btn(icon('trash',13),{data:{'pay-remove':p.id},attrs:{'aria-label':`Remove the ${fmtDate(p.paidOn)} payment`}})}</span></div>`).join('')
-    +`<div class="report-line total"><span>Paid this year${self?` <small class="sub">${money(advance)} advance · ${money(self)} self-assessment</small>`:''}</span><span>${money(advance+self)}</span></div>`
+   ${list.length?list.map(p=>`<div class="report-line"><span>${fmtDate(p.paidOn)} · ${kinds[p.kind]}${p.paidOn>`${year+1}-03-31`?` <small class="sub">after the year ended</small>`:''}${p.challanRef?` <small class="sub">challan ${esc(p.challanRef)}</small>`:''}${p.transactionId?' <small class="sub">· from your bank</small>':''}</span><span class="tax-line-actions"><b>${money(p.amountPaise)}</b>${btn('Edit',{data:{'pay-edit':p.id}})}${btn(icon('trash',13),{data:{'pay-remove':p.id},attrs:{'aria-label':`Remove the ${fmtDate(p.paidOn)} payment`}})}</span></div>`).join('')
+    +`<div class="report-line total"><span>Paid for this year${self?` <small class="sub">${money(advance)} advance · ${money(self)} self-assessment</small>`:''}</span><span>${money(advance+self)}</span></div>`
     :'<p class="insight">No payments recorded yet for this year.</p>'}
    <form class="settings-body tax-pay-form" id="tax-pay-form" novalidate><h3>${e?'Edit payment':'Add a payment'}</h3><div class="form-grid">
-    ${field('Paid on',input({type:'date',name:'paidOn',required:true,value:e?.paidOn||'',min:`${year}-04-01`,max:`${year+1}-03-31`}))}${field('Amount (₹)',input({type:'text',name:'amount',inputmode:'decimal',autocomplete:'off',required:true,value:e?show(e.amountPaise,100):''}))}
-    ${field('Kind',select({name:'kind'},options([{value:'advance',label:'Advance tax'},{value:'self-assessment',label:'Self-assessment tax'}],e?.kind||'advance')))}${field('<span>Challan reference <small class="sub">optional, never your PAN</small></span>',input({type:'text',name:'challanRef',autocomplete:'off',maxlength:40,value:e?.challanRef||''}))}</div>
+    ${field('Paid on',input({type:'date',name:'paidOn',required:true,value:e?.paidOn||'',min:`${year}-04-01`,max:`${year+2}-03-31`}))}${field('Amount (₹)',input({type:'text',name:'amount',inputmode:'decimal',autocomplete:'off',required:true,value:e?show(e.amountPaise,100):''}))}
+    ${field('Kind',select({name:'kind'},options([{value:'advance',label:'Advance tax'},{value:'self-assessment',label:'Self-assessment tax'}],e?.kind||'advance')))}${taxYears.filter(y=>y<=year).length>1?field('<span>For <small class="sub">self-assessment tax</small></span>',select({name:'forYear'},options(taxYears.filter(y=>y<=year).map(y=>({value:String(y),label:rulesFor(y).yearLabel})),String(e?.forYear??year)))):''}${field('<span>Challan reference <small class="sub">optional, never your PAN</small></span>',input({type:'text',name:'challanRef',autocomplete:'off',maxlength:40,value:e?.challanRef||''}))}</div>
     <div class="tax-actions">${btn(e?'Save payment':'Add payment',{variant:'primary',type:'submit',id:'tax-pay-save'})}${e?btn('Cancel',{id:'tax-pay-cancel',type:'button'}):''}</div></form></div>`;
  }
  function monthsCard(e){
@@ -204,10 +214,13 @@ export function createTaxViews({getState,money,esc,icon,save=null,render=()=>{},
    ${invoiceForm?invoiceFormHtml():pdfForm?pdfFormHtml():''}</div>`;
  }
  // Files for your CA, built from everything on this page.
- function exportsCard(year){
+ // The files are for the year on the page, or an earlier year you pick once you have moved on to a new one.
+ const filesYear=year=>exportYear!==null&&exportYear<year&&taxYears.includes(exportYear)?exportYear:year;
+ function exportsCard(pageYear){
   // Data rows only: not the first header, nor the header that follows a blank line before a second table.
-  const files=caFiles(getState(),{year,today:today()}),rows=f=>f.rows.filter((r,i)=>i>0&&r.length>1&&f.rows[i-1].length>0).length;
-  return `<div class="card tax-exports" id="tax-exports"><div class="table-toolbar"><div><h2>For your CA</h2><p class="sub">${esc(rulesFor(year).yearLabel)} as CSV files: amounts in rupees (dollars where marked), two decimals, one file each. Estimates, not tax advice.</p></div>${btn(`${icon('download',13)} Download all`,{variant:'primary',id:'tax-export-all'})}</div>
+  const year=filesYear(pageYear),earlier=taxYears.filter(y=>y<=pageYear),files=caFiles(getState(),{year,today:today()}),rows=f=>f.rows.filter((r,i)=>i>0&&r.length>1&&f.rows[i-1].length>0).length;
+  const pick=earlier.length>1?field('Tax year',select({id:'tax-export-year'},options(earlier.map(y=>({value:String(y),label:rulesFor(y).yearLabel})),String(year)))):'';
+  return `<div class="card tax-exports" id="tax-exports"><div class="table-toolbar"><div><h2>For your CA</h2><p class="sub">${esc(rulesFor(year).yearLabel)} as CSV files: amounts in rupees (dollars where marked), two decimals, one file each. Estimates, not tax advice.</p></div>${btn(`${icon('download',13)} Download all`,{variant:'primary',id:'tax-export-all'})}</div>${pick}
    ${files.map(f=>line(`${esc(f.label)} <small class="sub">${esc(f.name)} · ${rows(f)} row${rows(f)===1?'':'s'}</small>`,btn(`${icon('download',12)} CSV`,{data:{'tax-export':f.id},attrs:{'aria-label':`Download ${f.label} as CSV`}}))).join('')}</div>`;
  }
  // The PDF of an invoice: your letterhead and the client's (kept for next time), and the GSTIN, typed each time and never
@@ -338,7 +351,8 @@ export function createTaxViews({getState,money,esc,icon,save=null,render=()=>{},
   const items=list.map(a=>`<div class="tax-inv-item"><div class="tax-inv-top"><span><b>${esc(a.name)}</b> <small class="sub">${fmtDate(a.putToUseOn)}</small></span><b>${money(businessCost(a))}</b></div><div class="tax-inv-meta">${status(a)}<small class="sub">${esc(blockLabel[a.block])} · ${a.businessPct}% of ${money(a.costPaise)}</small></div>${actions(a)}</div>`).join('');
   const block=b=>`<div class="tax-block"><div class="report-label">${esc(b.label)} · ${b.rate}%</div>${line('Opening WDV',money(b.opening))}${b.additions?line(`Added this year${b.halfAdditions?` <small class="sub">${money(b.halfAdditions)} at half rate (under ${r.depreciation.halfRateUnderDays} days)</small>`:''}`,money(b.additions)):''}
    ${b.sales?line('Less sale proceeds','−'+money(b.sales)):''}${line(`<b>Depreciation</b> <small class="sub">${b.rate}%${b.halfAdditions?` and ${b.rate/2}%`:''}</small>`,`<b>${money(b.depreciation)}</b>`,'subtotal')}${line('Closing WDV <small class="sub">next year’s opening</small>',money(b.closing))}
-   ${b.gain?`<p class="insight">${icon('alert',12)} Sales exceed the block by ${money(b.gain)}: a short-term capital gain, not depreciation. Ask your CA.</p>`:''}</div>`;
+   ${b.gain?`<p class="insight">${icon('alert',12)} Sales exceed the block by ${money(b.gain)}: a short-term capital gain, not depreciation. Ask your CA.</p>`:''}
+   ${b.ceased?`<p class="insight" data-block-ceased="${b.id}">${icon('alert',12)} Every asset in this block was sold by 31 March, so the block ceases: no depreciation${b.loss?`, and the ${money(b.loss)} left is a short-term capital loss`:''}. This assumes the opening WDV was only the assets listed here. Ask your CA.</p>`:''}</div>`;
   return `<div class="metrics">${metric('Depreciation this year',money(d.total,true),'leaf',`Section ${esc(r.sections.depreciation.old)} / ${esc(r.sections.depreciation.new)} (unconfirmed)`)}${metric('Assets',String(list.length),'folder',`${list.filter(a=>!a.disposedOn).length} in use`)}
     ${metric('Closing WDV',money(d.closing,true),'wallet','Carried to next year')}${metric('At half rate',String(half.length),'calendar',half.length?half.map(a=>esc(a.name)).join(', '):`Put to use ${r.depreciation.halfRateUnderDays}+ days before 31 March`,half.length>0)}</div>
    <div class="card tax-depreciation" id="tax-depreciation"><div class="card-head"><div><h2>Depreciation by block</h2><p class="sub">${esc(r.yearLabel)}. Written-down value: each block’s opening value plus this year’s business share of purchases, less sales.</p></div></div>
@@ -351,10 +365,17 @@ export function createTaxViews({getState,money,esc,icon,save=null,render=()=>{},
  }
  function receiptsView(year){return `${remitMetrics(year)}${unmatchedCard(year)}${remitCard(year)}`;}
  function pageTabs(){return `<div class="tax-tabs tax-page-tabs" role="tablist" aria-label="Tax page">${[['estimate','Estimate'],['income','Income'],['receipts','Receipts'],['expenses','Expenses'],['assets','Assets']].map(([k,label])=>`<button type="button" role="tab" id="tax-view-${k}" aria-selected="${view===k}" tabindex="${view===k?0:-1}" data-tax-view="${k}">${label}</button>`).join('')}</div>`;}
+ // After 31 March: the year on the page has ended. Offer the next one when Ledger has its rules; until then, stay.
+ function turnBanner(year){
+  const t=yearTurn(year,today());if(!t)return '';
+  const label=y=>`${y}-${String(y+1).slice(2)}`,ended=`Tax year ${label(t.ended)} ended on 31 March ${t.ended+1}.`,due=`Pay any tax still due for it as self-assessment tax and record it below, then send your CA the files on this page.`;
+  return `<div class="review-strip tax-turn" id="tax-turn">${icon('calendar',18)}<div><b>${ended}</b><p>${t.next?`${due} When you are ready, start ${label(t.next)}: your hours, rate and exchange rate carry over, and assets start from this year’s closing values.`
+   :`Ledger does not have the rules for ${label(t.ended+1)} yet, so this page stays on ${label(t.ended)}. ${due}`}</p>${t.next?`<div class="tax-actions">${btn(`Start ${label(t.next)}`,{variant:'primary',id:'tax-start-year',data:{year:String(t.next)}})}</div>`:''}</div></div>`;
+ }
  function page(){
   const p=profile(),year=profileYear(p,today());
   return `<div class="tax-page"><div class="review-strip tax-disclaimer">${icon('alert',18)}<div><b>Estimates, not tax advice.</b><p>These figures follow ${esc(year?rulesFor(year).act:'the Income-tax Act')} as entered in Ledger. A CA has not confirmed them yet, so check with your CA before you pay or file. <span class="pill review">Unverified rules</span></p></div></div>
-   ${year===null?'':pageTabs()}${year!==null&&view==='income'?incomeView(year):year!==null&&view==='receipts'?receiptsView(year):year!==null&&view==='expenses'?expensesView(year):year!==null&&view==='assets'?assetsView(year):`${year===null?'':assumptions(p,year)}<div id="tax-results">${results()}</div>${year===null?'':paymentsCard(year)}<div id="tax-months-wrap">${year===null?'':monthsBlock()}</div>${year===null?'':exportsCard(year)}`}</div>`;
+   ${turnBanner(year)}${year===null?'':pageTabs()}${year!==null&&view==='income'?incomeView(year):year!==null&&view==='receipts'?receiptsView(year):year!==null&&view==='expenses'?expensesView(year):year!==null&&view==='assets'?assetsView(year):`${year===null?'':assumptions(p,year)}<div id="tax-results">${results()}</div>${year===null?'':paymentsCard(year)}<div id="tax-months-wrap">${year===null?'':monthsBlock()}</div>${year===null?'':exportsCard(year)}`}</div>`;
  }
  // Typing refreshes the results without redrawing the form, so the field keeps focus.
  function refresh(){const r=$('#tax-results');if(!r)return;const focus=document.activeElement?.dataset?.tax,at=document.activeElement?.selectionStart;r.innerHTML=results();bindResults();const m=$('#tax-months-wrap');if(m)m.innerHTML=monthsBlock();
@@ -399,7 +420,7 @@ export function createTaxViews({getState,money,esc,icon,save=null,render=()=>{},
   const card=$('#tax-payments');if(!card)return;const year=profileYear(profile(),today());
   const redraw=()=>{card.outerHTML=paymentsCard(year);bindPayments();};
   card.querySelectorAll('[data-pay-record]').forEach(el=>el.onclick=()=>{const f=paymentSuggestions(getState(),{year}).find(x=>x.transaction.id===el.dataset.payRecord);if(!f)return;
-   store(st=>{st.taxPayments=[...(st.taxPayments||[]),{id:crypto.randomUUID(),paidOn:f.paidOn,amountPaise:f.amountPaise,kind:f.kind,transactionId:f.transaction.id}];},'Tax payment recorded',`Recorded ${money(f.amountPaise)} paid on ${fmtDate(f.paidOn)}`);});
+   store(st=>{st.taxPayments=[...(st.taxPayments||[]),{id:crypto.randomUUID(),paidOn:f.paidOn,amountPaise:f.amountPaise,kind:f.kind,...(f.forYear!==undefined?{forYear:f.forYear}:{}),transactionId:f.transaction.id}];},'Tax payment recorded',`Recorded ${money(f.amountPaise)} paid on ${fmtDate(f.paidOn)}`);});
   card.querySelectorAll('[data-pay-skip]').forEach(el=>el.onclick=()=>store(st=>{const p=st.taxProfile||{};st.taxProfile={...p,notPayments:[...(p.notPayments||[]),el.dataset.paySkip]};},'Not a tax payment','No longer suggested as a tax payment'));
   card.querySelectorAll('[data-pay-remove]').forEach(el=>el.onclick=()=>store(st=>{st.taxPayments=(st.taxPayments||[]).filter(p=>p.id!==el.dataset.payRemove);},'Tax payment removed','Payment removed. Undo with Ctrl+Z.'));
   card.querySelectorAll('[data-pay-edit]').forEach(el=>el.onclick=()=>{editing=el.dataset.payEdit;redraw();$('#tax-pay-form [name="paidOn"]')?.focus();});
@@ -408,11 +429,13 @@ export function createTaxViews({getState,money,esc,icon,save=null,render=()=>{},
   form.onsubmit=e=>{
    e.preventDefault();const v=Object.fromEntries(new FormData(form)),bad=(name,message)=>{const el=form.querySelector(`[name="${name}"]`);el.setAttribute('aria-invalid','true');el.focus();toast(message);};
    form.querySelectorAll('[aria-invalid]').forEach(el=>el.removeAttribute('aria-invalid'));
-   if(!v.paidOn||v.paidOn<`${year}-04-01`||v.paidOn>`${year+1}-03-31`)return bad('paidOn',`Enter a date between 1 April ${year} and 31 March ${year+1}.`);
+   // Advance tax is paid inside the year; self-assessment tax for a year can be paid up to a year after it ends.
+   const self=v.kind==='self-assessment',forYear=self&&v.forYear?Number(v.forYear):year;
+   if(!v.paidOn||v.paidOn<`${forYear}-04-01`||v.paidOn>(self?`${forYear+2}-03-31`:`${year+1}-03-31`))return bad('paidOn',self?`Enter a date between 1 April ${forYear} and 31 March ${forYear+2}.`:`Enter a date between 1 April ${year} and 31 March ${year+1}. Self-assessment tax can be paid later.`);
    const amount=parse(v.amount,100);if(!amount)return bad('amount','Enter the amount paid, above zero.');
    const ref=String(v.challanRef||'').trim();if(ref&&(!/^[A-Za-z0-9-]{1,40}$/.test(ref)||/[A-Z]{5}[0-9]{4}[A-Z]/i.test(ref)))return bad('challanRef','Use up to 40 letters, digits or dashes for the challan reference, and never your PAN.');
    const old=editing&&(getState().taxPayments||[]).find(p=>p.id===editing);
-   const payment={id:old?.id||crypto.randomUUID(),paidOn:v.paidOn,amountPaise:amount,kind:v.kind==='self-assessment'?'self-assessment':'advance',...(ref?{challanRef:ref}:{}),...(old?.transactionId?{transactionId:old.transactionId}:{})};
+   const payment={id:old?.id||crypto.randomUUID(),paidOn:v.paidOn,amountPaise:amount,kind:self?'self-assessment':'advance',...(self?{forYear}:{}),...(ref?{challanRef:ref}:{}),...(old?.transactionId?{transactionId:old.transactionId}:{})};
    store(st=>{st.taxPayments=[...(st.taxPayments||[]).filter(p=>p.id!==payment.id),payment];},old?'Tax payment updated':'Tax payment recorded',old?'Payment updated':`Recorded ${money(amount)} paid on ${fmtDate(v.paidOn)}`);
   };
  }
@@ -592,13 +615,20 @@ export function createTaxViews({getState,money,esc,icon,save=null,render=()=>{},
    store(s=>{s.assets=[...(s.assets||[]).filter(a=>a.id!==id),asset];},assetForm.id?'Asset updated':'Asset added',`${name}: ${money(businessCost(asset))} in ${blockLabel[asset.block]}`);};
  }
  function bindExports(){
-  const year=profileYear(profile(),today()),get=()=>caFiles(getState(),{year,today:today()}),send=f=>download?.(csvText(f.rows),f.name,'text/csv;charset=utf-8');
+  const year=filesYear(profileYear(profile(),today())),get=()=>caFiles(getState(),{year,today:today()}),send=f=>download?.(csvText(f.rows),f.name,'text/csv;charset=utf-8');
+  const pick=$('#tax-export-year');if(pick)pick.onchange=()=>{exportYear=Number(pick.value);const c=$('#tax-exports');c.outerHTML=exportsCard(profileYear(profile(),today()));bindExports();$('#tax-export-year')?.focus();};
   document.querySelectorAll('[data-tax-export]').forEach(el=>el.onclick=()=>{const f=get().find(x=>x.id===el.dataset.taxExport);if(f){send(f);toast(`${f.name} downloaded`);}});
   // One file after another: browsers allow several downloads from one click.
   $('#tax-export-all')?.addEventListener('click',()=>{const files=get();files.forEach((f,i)=>setTimeout(()=>send(f),i*250));toast(`${files.length} files for your CA downloaded`);});
  }
+ function bindTurn(){
+  const b=$('#tax-start-year');if(!b)return;
+  b.onclick=()=>{const st=getState(),from=profileYear(profile(),today()),to=Number(b.dataset.year),closing=Object.fromEntries(depreciationSchedule(st,{year:from}).blocks.map(x=>[x.id,x.closing]));
+   const label=`${to}-${String(to+1).slice(2)}`;
+   store(s=>{s.taxProfile=nextYearProfile(s.taxProfile,{year:to,closing});},`Started tax year ${label}`,`Now showing ${label}. The files for your CA can still be made for earlier years.`,()=>{draft=null;view='estimate';exportYear=null;});};
+ }
  function bind(){
-  bindView();if(view==='assets'){bindAssets();return;}if(view==='expenses'){bindExpenses();return;}if(view==='income'){bindIncome();return;}if(view==='receipts'){bindReceipts();return;}
+  bindTurn();bindView();if(view==='assets'){bindAssets();return;}if(view==='expenses'){bindExpenses();return;}if(view==='income'){bindIncome();return;}if(view==='receipts'){bindReceipts();return;}
   bindPayments();bindExports();
   const f=$('#tax-form');if(!f)return;bindInputs(f);f.onsubmit=submit;
   const discard=$('#tax-discard');if(discard)discard.onclick=e=>{e.preventDefault();draft=null;tab=null;render();};
@@ -614,7 +644,7 @@ export function createTaxViews({getState,money,esc,icon,save=null,render=()=>{},
     ${n?stat('Next advance tax',fmtDate(n.date),`${n.toPay?`${money(n.toPay,true)} to pay`:'Paid up'} · ${n.daysLeft===0?'due today':n.daysLeft===1?'1 day left':`${n.daysLeft} days left`}`):stat('Advance tax',e.schedule.required?'Dates passed':'Not due',e.schedule.required?'Pay any balance as self-assessment tax':'Under ₹10,000')}
     ${stat('Received so far',money(e.projection.receiptsYtd,true),e.sources.receipts==='recorded'?`From ${e.actuals.receipts.count} transfer${e.actuals.receipts.count===1?'':'s'} recorded`:'As you typed it')}
     ${stat('Projected receipts',money(e.projection.receipts,true),`${e.sources.monthsLeft} month${e.sources.monthsLeft===1?'':'s'} still to come`)}</div>
-   ${warn.length||e.schedule.interest?`<div class="tax-ov-notes">${warn.map(x=>`<p>${icon('alert',13)} ${x.id==='audit'?'Tax audit':'Presumptive limit'}: receipts ${x.level==='crossed'?'are above':'are projected to pass'} ${money(x.limit,true)}.</p>`).join('')}${e.schedule.interest?`<p>${icon('alert',13)} Advance tax is short: about ${money(e.schedule.interest,true)} of interest so far.</p>`:''}</div>`:''}</div>`;
+   ${warn.length||e.schedule.interest||e.schedule.defaultInterest?.amount?`<div class="tax-ov-notes">${warn.map(x=>`<p>${icon('alert',13)} ${x.id==='audit'?'Tax audit':'Presumptive limit'}: receipts ${x.level==='crossed'?'are above':'are projected to pass'} ${money(x.limit,true)}.</p>`).join('')}${e.schedule.interest||e.schedule.defaultInterest?.amount?`<p>${icon('alert',13)} Advance tax is short: about ${money(e.schedule.interest+(e.schedule.defaultInterest?.amount||0),true)} of interest so far.</p>`:''}</div>`:''}</div>`;
  }
  function leave(){if(busy)return false;if(dirty()&&!confirm('Discard your unsaved tax assumptions?'))return false;draft=null;tab=null;editing=null;invoiceForm=null;remitForm=null;expenseForm=null;assetForm=null;pdfForm=null;return true;}
  return {page,bind,leave,dirty,overview};
